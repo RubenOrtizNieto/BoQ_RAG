@@ -1,0 +1,105 @@
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from enum import Enum
+import uuid
+from datetime import datetime
+
+# --- Modelos de Estructura BoQ ---
+
+class BoQItem(BaseModel):
+    item_number: str = Field(description="Código del ítem, ej: 1.1.2")
+    description: str
+    unit: str = Field(description="Unidad de medida: m2, kg, ud...")
+    quantity: float
+    unit_price: float
+    total_price: float
+    notes: str = Field(default="", description="Explicaciones y notas adicionales")
+    characteristics: Optional[List[str]] = Field(default_factory=list, description="Caracteristicas adicionales")
+    # Contexto para embeddings (no se exporta al JSON final si se excluye)
+    context_embedding: Optional[List[float]] = Field(default=None, exclude=True)
+
+class BoQSubchapter(BaseModel):
+    subchapter_number: str
+    description: str
+    items: List[BoQItem] = Field(default_factory=list)
+
+class BoQChapter(BaseModel):
+    chapter_number: str
+    description: str
+    subchapters: List[BoQSubchapter] = Field(default_factory=list, alias="content")
+
+class BoQ(BaseModel):
+    project_name: str = "Proyecto Detectado"
+    chapters: List[BoQChapter] = Field(default_factory=list, alias="content")
+
+# --- Modelos de Feedback Avanzado (NUEVO) ---
+
+class NeighborContext(BaseModel):
+    id: str
+    description: str
+    unit: str
+
+class MatchResolution(str, Enum):
+    CORRECT = "correct"
+    INCORRECT = "incorrect"
+    PARTIAL = "partial"
+    UNCERTAIN = "uncertain"
+    AMBIGUOUS = "ambiguous"
+    CONTEXT_MISSING = "context_missing"
+    COMPLEX_CASE = "complex_case"
+    PENDING = "pending"
+
+class GlobalFeedbackRule(BaseModel):
+    id: str = Field(default_factory=lambda: f"rule_{uuid.uuid4().hex[:8]}")
+    rule_description: str = Field(description="Descripción de la regla aprendida")
+    applicable_context_keywords: List[str] = Field(default_factory=list, description="Palabras clave donde aplica")
+    timestamp: datetime = Field(default_factory=datetime.now)
+
+class FeedbackCase(BaseModel):
+    id: str
+    v2_source_text: str = Field(description="Texto completo usado para el embedding origen")
+    v2_embedding: List[float]
+    correct_v3_id: str
+    correct_v3_description: str
+    user_comment: str = ""
+    resolution_type: MatchResolution = MatchResolution.CORRECT
+    timestamp: datetime = Field(default_factory=datetime.now)
+
+class FeedbackDatabase(BaseModel):
+    cases: List[FeedbackCase] = Field(default_factory=list)
+    global_rules: List[GlobalFeedbackRule] = Field(default_factory=list)
+
+# --- Modelos de Mapeo y Resultado ---
+
+class MatchSuggestion(BaseModel):
+    v3_item_id: str
+    v3_description: str
+    v3_full_item: Optional[BoQItem] = None  # Detalle completo del ítem V3 sugerido
+    score: float
+    reasoning: str
+    source: str = "Vector"  # "Vector" o "History"
+    # Contexto Espacial (Vecinos)
+    prev_item: Optional[NeighborContext] = None
+    next_item: Optional[NeighborContext] = None
+
+class ItemMapping(BaseModel):
+    v2_item_id: str
+    v2_description: str
+    v2_full_item: Optional[BoQItem] = None  # Detalle completo del ítem V2 original
+    best_match_v3_id: Optional[str] = None
+    historical_match_used: bool = False
+    top_5_suggestions: List[MatchSuggestion] = Field(default_factory=list)
+
+class MappingReport(BaseModel):
+    project_title: str
+    mappings: List[ItemMapping]
+
+class ExcelFeedbackRow(BaseModel):
+    v2_item_id: str
+    v2_description: str
+    ai_suggested_v3_id: Optional[str] = None
+    correct_v3_id: Optional[str] = None
+    correct_v3_description: Optional[str] = None
+    reviewer_notes: Optional[str] = None
+    status: Optional[str] = "pending"
+    resolution_type: Optional[str] = "pending"

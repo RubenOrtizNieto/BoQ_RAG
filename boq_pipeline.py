@@ -1,0 +1,221 @@
+import os
+import json
+import numpy as np
+import pdfplumber
+from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm
+from services.boq_utils import merge_boq_structures, flatten_boq_items
+from services.vector_engine import get_embedding, find_top_k_candidates_hierarchical
+from services.feedback_service import FeedbackManager
+from models.boq_models import BoQ, MappingReport
+
+OUTPUT_DIR = "boq_extractor_embeddings/outputs/extractions"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+
+# Instancia global del feedback
+feedback_manager = FeedbackManager()
+
+def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
+    """
+    Procesa un PDF en chunks y extrae la información de BoQ usando Azure OpenAI.
+    
+    Args:
+        pdf_path: Ruta al archivo PDF
+        chunk_size: Número de páginas por chunk
+    
+    Returns:
+        BoQ completo extraído del PDF
+    """
+    full_boq = BoQ(project_name="Extracción Incremental", chapters=[])
+    
+    print(f"\n📄 Procesando PDF: {pdf_path}")
+    
+    with pdfplumber.open(pdf_path) as pdf:
+        total_pages = len(pdf.pages)
+        print(f"   Total de páginas: {total_pages}")
+        
+        for i in range(0, total_pages, chunk_size):
+            chunk_text = ""
+            
+            for j in range(i, min(i + chunk_size, total_pages)):
+                page = pdf.pages[j]
+                
+                # Extraer texto
+                text = page.extract_text() or ""
+                
+                # Extraer tablas
+                tables = page.extract_tables()
+                table_text = ""
+                if tables:
+                    for table in tables:
+                        for row in table:
+                            if row:
+                                table_text += " | ".join([str(c) for c in row if c]) + "\n"
+                
+                chunk_text += f"\n--- Página {j+1} ---\n{text}\n{table_text}"
+            
+            print(f"   Procesando páginas {i+1} a {min(i+chunk_size, total_pages)}...")
+            partial_boq = extract_partial_boq(chunk_text)
+            full_boq = merge_boq_structures(full_boq, partial_boq)
+    
+    # Guardar el BoQ extraído
+    output_file = os.path.join(OUTPUT_DIR, os.path.basename(pdf_path).replace('.pdf', '.json'))
+    with open(output_file, "w", encoding="utf-8") as f:
+        f.write(full_boq.model_dump_json(indent=2))
+    
+    print(f"   ✅ BoQ guardado en: {output_file}")
+    
+    return full_boq
+
+def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
+    """
+    Alinea los capítulos de V2 con V3 usando similitud semántica.
+    
+    Returns:
+        Diccionario de mapeo {descripción_v2: descripción_v3}
+    """
+    print("\n🔗 Alineando jerarquía de capítulos...")
+    chapter_map = {}
+    
+    for c_v2 in boq_v2.chapters:
+        v2_vec = get_embedding(c_v2.description)
+        best_match = None
+        max_sim = -1
+        
+        for c_v3 in boq_v3.chapters:
+            v3_vec = get_embedding(c_v3.description)
+            sim = np.dot(v2_vec, v3_vec) / (np.linalg.norm(v2_vec) * np.linalg.norm(v3_vec))
+            
+            if sim > max_sim:
+                max_sim = sim
+                best_match = c_v3.description
+        
+        if max_sim > 0.6:
+            chapter_map[c_v2.description] = best_match
+            print(f"   '{c_v2.description}' → '{best_match}' (similitud: {max_sim:.3f})")
+    
+    return chapter_map
+
+def run_full_pipeline(v2_path: str, v3_path: str):
+    """
+    Pipeline completo de extracción, mapeo y generación de reporte.
+    
+    Args:
+        v2_path: Ruta al PDF de la versión Legacy (V2)
+        v3_path: Ruta al PDF de la versión Maestra (V3)
+    """
+    print("\n" + "="*80)
+    print("🚀 INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ")
+    print("="*80)
+    
+    # 1. Extracción de V2 (Legacy)
+    print("\n[1/5] EXTRACCIÓN DE V2 (LEGACY)")
+    boq_v2 = process_pdf_in_chunks(v2_path)
+    
+    # 2. Extracción de V3 (Maestro)
+    print("\n[2/5] EXTRACCIÓN DE V3 (MAESTRO/TEMPLATE)")
+    boq_v3 = process_pdf_in_chunks(v3_path)
+
+    # 3. Alineación jerárquica
+    print("\n[3/5] ALINEACIÓN JERÁRQUICA")
+    chapter_mapping = align_chapters(boq_v2, boq_v3)
+    
+    # 4. Indexación V3
+    print("\n[4/5] INDEXACIÓN VECTORIAL DE V3")
+    v3_flat = flatten_boq_items(boq_v3)
+    v3_lookup = {item['id']: item for item in v3_flat}
+    
+    print(f"   Generando embeddings para {len(v3_flat)} ítems V3...")
+    for idx, item in enumerate(v3_flat):
+        item['embedding'] = get_embedding(item['text_for_embedding'])
+        if (idx + 1) % 10 == 0:
+            print(f"   Progreso: {idx + 1}/{len(v3_flat)}")
+    
+    # 5. Mapeo con Memoria RAG
+    print("\n[5/5] MAPEO INTELIGENTE CON FEEDBACK RAG")
+    v2_flat = flatten_boq_items(boq_v2)
+    final_mappings = []
+    
+    print(f"   Procesando {len(v2_flat)} ítems V2...")
+    
+    for idx, v2_item in enumerate(v2_flat):
+        # A. Generar embedding del ítem V2
+        v2_vec = get_embedding(v2_item['text_for_embedding'])
+        
+        # B. Consultar Memoria de Feedback (Múltiples casos)
+        precedents = feedback_manager.find_similar_cases(v2_item['text_for_embedding'], threshold=0.82, top_k=3)
+        
+        if precedents:
+            print(f"   🔍 {len(precedents)} precedentes encontrados para {v2_item['id']}")
+        
+        # C. Búsqueda Vectorial Estándar
+        candidates = find_top_k_candidates_hierarchical(
+            v2_vec,
+            v2_item['chapter_desc'],
+            v3_flat,
+            chapter_mapping,
+            k=5
+        )
+        
+        # D. Inyección de Candidatos Históricos
+        # Inyectamos todos los precedentes encontrados al principio de la lista
+        for prec in reversed(precedents): # Reversed para que el más relevante quede primero
+            exists = any(c['id'] == prec.correct_v3_id for c in candidates)
+            if not exists and prec.correct_v3_id in v3_lookup:
+                target_v3 = v3_lookup[prec.correct_v3_id]
+                candidates.insert(0, {
+                    "id": target_v3['id'],
+                    "desc": target_v3['item_obj'].description,
+                    "unit": target_v3['item_obj'].unit,
+                    "item_obj": target_v3['item_obj'],  # Objeto completo
+                    "score": 0.99,  # Score artificialmente alto por precedente
+                    "source": "History"
+                })
+        
+        # E. Refinamiento con IA (con Reglas Globales y Múltiples Precedentes)
+        global_rules = feedback_manager.get_applicable_rules(v2_item['text_for_embedding'])
+        mapping_result = refine_mapping_with_llm(v2_item, candidates, precedents, global_rules)
+        final_mappings.append(mapping_result)
+        
+        if (idx + 1) % 5 == 0:
+            print(f"   Progreso: {idx + 1}/{len(v2_flat)}")
+
+    # Generar reporte final
+    report = MappingReport(
+        project_title=f"Mapping: {boq_v2.project_name}",
+        mappings=final_mappings
+    )
+    
+    report_path = os.path.join(OUTPUT_DIR, "final_mapping_report.json")
+    with open(report_path, "w", encoding="utf-8") as f:
+        f.write(report.model_dump_json(indent=2))
+    
+    # Estadísticas
+    total_items = len(final_mappings)
+    with_historical = sum(1 for m in final_mappings if m.historical_match_used)
+    
+    print("\n" + "="*80)
+    print("✅ PIPELINE COMPLETADO")
+    print("="*80)
+    print(f"   📊 Ítems procesados: {total_items}")
+    print(f"   🧠 Matches históricos usados: {with_historical}")
+    print(f"   📄 Reporte generado: {report_path}")
+    print("="*80 + "\n")
+
+if __name__ == "__main__":
+    # Rutas por defecto
+    v2_pdf = "Data/Legacy/v2.pdf"
+    v3_pdf = "Data/Standard/v3.pdf"
+    
+    # Verificar que existen los archivos
+    if not os.path.exists(v2_pdf):
+        print(f"⚠️  No se encuentra el archivo V2: {v2_pdf}")
+        print("   Coloca tu PDF legacy en Data/Legacy/v2.pdf")
+    
+    if not os.path.exists(v3_pdf):
+        print(f"⚠️  No se encuentra el archivo V3: {v3_pdf}")
+        print("   Coloca tu PDF template en Data/Standard/v3.pdf")
+    
+    if os.path.exists(v2_pdf) and os.path.exists(v3_pdf):
+        run_full_pipeline(v2_pdf, v3_pdf)
+    else:
+        print("\n💡 Para ejecutar el pipeline, asegúrate de tener ambos archivos PDF.")
