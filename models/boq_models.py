@@ -48,6 +48,15 @@ class MatchResolution(str, Enum):
     CONTEXT_MISSING = "context_missing"
     COMPLEX_CASE = "complex_case"
     PENDING = "pending"
+    VALIDATE = "validate"  # Humano confirma una sugerencia
+    IGNORE = "ignore"      # Humano descarta el feedback
+
+class FeedbackAnalysis(BaseModel):
+    intent: MatchResolution
+    suggested_v3_id: Optional[str] = None
+    reasoning: str
+    is_global_rule: bool = False
+    global_rule_description: Optional[str] = None
 
 class GlobalFeedbackRule(BaseModel):
     id: str = Field(default_factory=lambda: f"rule_{uuid.uuid4().hex[:8]}")

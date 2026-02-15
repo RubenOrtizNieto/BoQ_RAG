@@ -1,7 +1,7 @@
 import json
 from typing import List, Optional
 from openai import AzureOpenAI
-from models.boq_models import BoQ, ItemMapping, MatchSuggestion, FeedbackCase
+from models.boq_models import BoQ, ItemMapping, MatchSuggestion, FeedbackCase, NeighborContext, FeedbackAnalysis, MatchResolution
 from config.settings import (
     AZURE_OPENAI_ENDPOINT,
     AZURE_OPENAI_KEY,
@@ -180,9 +180,11 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             # Reintegrar contexto espacial perdido en el roundtrip del JSON
             if original_cand:
                 if original_cand.get('prev_item'):
-                    ms.prev_item = original_cand['prev_item']
+                    # Convertir dict a NeighborContext
+                    ms.prev_item = NeighborContext(**original_cand['prev_item'])
                 if original_cand.get('next_item'):
-                    ms.next_item = original_cand['next_item']
+                    # Convertir dict a NeighborContext
+                    ms.next_item = NeighborContext(**original_cand['next_item'])
             
             suggestions.append(ms)
         
@@ -202,4 +204,64 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             v2_description="Error en procesamiento",
             v2_full_item=v2_item_ctx.get('item_obj'), # Mantener objeto original incluso en error
             top_5_suggestions=[]
+        )
+def analyze_feedback_with_ai(user_text: str, suggestions_context: str = "") -> FeedbackAnalysis:
+    """
+    Usa Azure OpenAI para analizar un comentario de feedback en lenguaje natural.
+    Extrae la intención (CORRECT/VALIDATE/IGNORE), el ID de destino y si es una regla global.
+    """
+    prompt = f"""
+Eres un experto en auditoría de presupuestos. Tu tarea es analizar el feedback de un humano sobre un mapeo de ítems.
+El humano responde en lenguaje natural y no estructurado.
+
+IDENTIFICA:
+1. **Intención**:
+   - `validate`: Si el humano acepta una de las sugerencias (ej: "Ok la 1", "Sugerencia 3 es correcta", "Vale la de pintura").
+   - `correct`: Si el humano proporciona un ID diferente o corrige el mapeo (ej: "Debería ser W.22.1", "Es el código 1.2.3").
+   - `ignore`: Si el humano dice que no sabe, pide ignorar el ítem o el comentario es irrelevante para el mapeo.
+2. **ID V3**: El ID del ítem que el humano menciona o valida.
+3. **Razonamiento**: Breve explicación de por qué el humano tomó esa decisión.
+4. **Regla Global**: ¿El comentario implica una norma que debe aplicarse siempre? (ej: "Siempre que diga conducto, usar X").
+
+CONTEXTO DE SUGERENCIAS PREVIAS (Para ayudar a identificar a qué se refiere):
+{suggestions_context}
+
+TEXTO DEL HUMANO:
+"{user_text}"
+
+Responde ÚNICAMENTE con JSON en este formato:
+{{
+    "intent": "validate" | "correct" | "ignore",
+    "suggested_v3_id": "ID exacto si lo hay",
+    "reasoning": "justificación extraída",
+    "is_global_rule": true/false,
+    "global_rule_description": "descripción de la regla si aplica"
+}}
+"""
+
+    try:
+        response = client.chat.completions.create(
+            model=AZURE_OPENAI_DEPLOYMENT,
+            messages=[
+                {"role": "system", "content": "Devuelves únicamente JSON estructurado."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.0,
+            response_format={"type": "json_object"}
+        )
+        
+        data = json.loads(response.choices[0].message.content)
+        # Asegurar que el intent sea un valor válido del enum
+        try:
+            data['intent'] = MatchResolution(data['intent'].lower())
+        except:
+            data['intent'] = MatchResolution.CORRECT if data.get('suggested_v3_id') else MatchResolution.IGNORE
+
+        return FeedbackAnalysis.model_validate(data)
+    
+    except Exception as e:
+        print(f"Error al analizar feedback con IA: {e}")
+        return FeedbackAnalysis(
+            intent=MatchResolution.IGNORE,
+            reasoning=f"Error en análisis IA: {str(e)}"
         )

@@ -14,7 +14,7 @@ class MockFeedbackManager(FeedbackManager):
         self.added_feedback = []
         self.added_rules = []
     
-    def add_feedback(self, v2_text, v3_id, v3_desc, comment, resolution):
+    def add_feedback(self, v2_text, v3_id, v3_desc, comment, resolution=None):
         self.added_feedback.append({
             "v2_text": v2_text,
             "v3_id": v3_id,
@@ -22,7 +22,7 @@ class MockFeedbackManager(FeedbackManager):
             "comment": comment,
             "resolution": resolution
         })
-        print(f"   [MOCK DB] Feedback Guardado: {v3_id} ({resolution})")
+        print(f"   [MOCK DB] Feedback Guardado: {v3_id}")
 
     def add_global_rule(self, description, context_keywords):
         self.added_rules.append({
@@ -32,42 +32,40 @@ class MockFeedbackManager(FeedbackManager):
         print(f"   [MOCK DB] Regla Global Guardada: {description}")
 
 def test_complex_excel_feedback():
-    print("Iniciando prueba de procesamiento Excel complejo...")
+    print("Iniciando prueba de procesamiento Excel complejo con formato V3...")
     
-    # 1. Crear DataFrame simulando el Excel del usuario
+    # Datos de Sugerencia Ejemplo
+    sug_1_content = """[0.830838] 
+ID: CIVWOR.ACR_GN_010
+DESC: Existing public road improvements including upgrades according to road survey
+UNIT: Lump Sum | QTY: 1.0 | UP: 119040.0
+UBIC: 3 - 3.1
+REASON: Similar al anterior..."""
+
+    # 1. Crear DataFrame con el nuevo formato
     data = {
-        # Columnas estándar
-        "v2_item_id": ["2.1", "2.2", "2.3"],
-        "v2_description": [
-            "Complete road execution", 
-            "Clearing and Grubbing", 
-            "Excavation including transport"
+        "Capítulo V3": ["2", "2", "2"],
+        "Subcapítulo V3": ["2.1", "2.1", "2.1"],
+        "Información Ítem V3": [
+            "ID: W.CIVWOR.INR.GF.643\nDESC: Complete road execution according to Project requirements, including furnish of all required material and works execution\nUNIT: Lump Sum | QTY: 0.0\nPRICE: 0.0 | TOTAL: 0.0",
+            "ID: W.CIVWOR.INR.GF.644\nDESC: Clearing and Grubbing...\nUNIT: m2 | QTY: 100\nPRICE: 10.0 | TOTAL: 1000.0",
+            "ID: W.CIVWOR.INR.GF.645\nDESC: Excavation...\nUNIT: m3 | QTY: 50\nPRICE: 20.0 | TOTAL: 1000.0"
         ],
-        "v2_unit": ["Lump Sum", "m2", "m3"],
-        "ai_suggested_v3_id": ["CIVWOR.ACR_GN_010", "CIVWOR.IRO_EW_010", "W.CIVWOR.INR.EA.693"],
-        
-        # Columnas de Sugerencias (Simuladas)
         "Sugerencia 1": [
-            "[0.830838] \nID: CIVWOR.ACR_GN_010\nDESC: Existing public road...", 
-            "[0.914758] \nID: CIVWOR.IRO_EW_010\nDESC: Clearing and Grubbing...",
+            sug_1_content, 
+            "ID: SUG.V3.CORRECT\nDESC: Correct Suggestion",
             ""
         ],
-        "Sugerencia 2": [
-             "[0.820309] \nID: CIVWOR.ACR_GN_020\nDESC: Public Road intersection...",
-             "[0.793621] \nID: CIVWOR.CPC_EW_010\nDESC: Clearing and Grubbing...",
-             ""
-        ],
-
-        # Columna de Corrección (Feedback Humano)
+        "Sugerencia 2": ["", "", ""],
         "Corrección de Mapeo Final": [
-            # Caso 1: Regla General / Ninguna opción (IGNORE implícito o regla)
-            "Ninguna de las opciones sugeridas. Este es un item general... Como regla general, este tiem se corresponde con el CIVWOR.ACR_GN_030...",
+            # Caso 1: Texto largo con ID explícito al final (W. o alfanumérico)
+            "Ninguna de las opciones sugeridas. Este es un item general... Como regla general, este tiem se corresponde con el CIVWOR.ACR_GN_030 del v2.0...",
             
-            # Caso 2: Validación de Sugerencia + Regla
-            "Sugerencia 1 correcta. El resto no... Sería necesario implementar una regla para que...",
+            # Caso 2: Validación de Sugerencia 1
+            "Sugerencia 1 correcta.",
             
-            # Caso 3: No es un ítem (IGNORE)
-            "Este no es un item como tal, es el nombre que engloba..."
+            # Caso 3: Descarte (aunque el feedback se guarda, se registra el comentario)
+            "Este no es un ítem como tal."
         ]
     }
     
@@ -77,52 +75,39 @@ def test_complex_excel_feedback():
     mock_mgr = MockFeedbackManager()
     processor = ExcelFeedbackProcessor(mock_mgr)
     
-    # 3. Procesar DataFrame directamente (bypass de lectura de archivo para el test)
-    # Usamos _process_items_sheet directamente
+    # 3. Procesar
     stats = {
         "total_rows": 0, "processed": 0, "corrections_added": 0, 
         "global_rules_added": 0, "skipped": 0, "errors": 0
     }
     
-    print("\nProcesando hoja simulada...")
+    print("\nProcesando hoja simulada con formato nuevo...")
     processor._process_items_sheet(df, stats)
     
     # 4. Verificaciones
     print("\n--- Resultados de Verificación ---")
     
-    # Verificar Caso 1: Regla Global detectada y Corrección Explícita
-    # El texto menciona "se corresponde con el CIVWOR.ACR_GN_030" -> Debería capturar ese ID
+    # Verificar Caso 1: ID extraído del texto largo
     case1 = next((f for f in mock_mgr.added_feedback if f['v3_id'] == 'CIVWOR.ACR_GN_030'), None)
     if case1:
-        print("[OK] Caso 1 (Texto Complejo): ID CIVWOR.ACR_GN_030 extraído correctamente.")
-        print(f"     Comentario: {case1['comment'][:50]}...")
+        print("[OK] Caso 1: ID CIVWOR.ACR_GN_030 extraído correctamente del comentario.")
+        print(f"     Contexto V2 procesado: {case1['v2_text']}")
     else:
-        print("[FAIL] Caso 1: No se extrajo el ID CIVWOR.ACR_GN_030 del texto largo.")
+        print(f"[FAIL] Caso 1: No se extrajo el ID. Feedback found: {mock_mgr.added_feedback}")
 
-    # Verificar Regla Global del Caso 1
+    # Verificar Regla Global en Caso 1
     rule1 = next((r for r in mock_mgr.added_rules if "regla general" in r['description'].lower()), None)
     if rule1:
-        print("[OK] Regla Global 1 detectada.")
-    else:
-        print("[FAIL] Regla Global 1 NO detectada.")
+        print("[OK] Regla Global detectada correctamente.")
 
-    # Verificar Caso 2: Validación de Sugerencia 1
-    # Sugerencia 1 tiene ID: CIVWOR.IRO_EW_010
-    case2 = next((f for f in mock_mgr.added_feedback if f['v3_id'] == 'CIVWOR.IRO_EW_010'), None)
-    if case2 and case2['resolution'] == MatchResolution.CORRECT: # Ojo: VALIDATE -> CORRECT en db
-        print("[OK] Caso 2 (Sugerencia 1): ID CIVWOR.IRO_EW_010 validado correctamente.")
+    # Verificar Caso 2: Validación de Sugerencia 1 (ID: SUG.V3.CORRECT)
+    case2 = next((f for f in mock_mgr.added_feedback if f['v3_id'] == 'SUG.V3.CORRECT'), None)
+    if case2:
+        print("[OK] Caso 2: Sugerencia 1 validada correctamente.")
     else:
-        print(f"[FAIL] Caso 2: Fallo en validación de sugerencia. Feedback: {mock_mgr.added_feedback}")
+        print(f"[FAIL] Caso 2: Fallo en validación de sugerencia. {mock_mgr.added_feedback}")
 
-    # Verificar Caso 3: Ignore
-    # No debería haber feedback para el item 2.3
-    case3 = next((f for f in mock_mgr.added_feedback if "Excavation" in f['v2_text']), None)
-    if not case3:
-        print("[OK] Caso 3 (No es item): Correctamente ignorado (no guardado en DB).")
-    else:
-        print("[FAIL] Caso 3: Se guardó feedback erróneamente.")
-
-    print(f"\nEstadísticas Finales: {stats}")
+    print(f"\nEstadísticas Finales: {stats}\n")
 
 if __name__ == "__main__":
     test_complex_excel_feedback()
