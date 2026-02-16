@@ -108,6 +108,23 @@ class MappingReport(BaseModel):
     project_title: str
     mappings: List[ItemMapping]
 
+
+# --- Feedback Models ---
+class MappingCorrection(BaseModel):
+    """User feedback for a single V2 -> V3 mapping"""
+    v2_item_id: str
+    selected_v3_id: Optional[str] = None  # None if rejected or custom
+    status: str  # 'confirmed', 'rejected', 'custom', 'pending'
+    comment: Optional[str] = None
+    custom_v3_id: Optional[str] = None  # For manual entry
+
+
+class FeedbackSubmission(BaseModel):
+    """Complete feedback submission for a job"""
+    job_id: str
+    corrections: List[MappingCorrection]
+    submitted_at: Optional[str] = None
+
 class ExcelFeedbackRow(BaseModel):
     v2_item_id: str
     v2_description: str

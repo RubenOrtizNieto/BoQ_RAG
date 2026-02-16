@@ -2,17 +2,15 @@
 import os
 import sys
 import time
-import win32com.client
-import pythoncom
+import platform
+import subprocess
 
 def convert_excel_to_pdf(input_excel_path, output_pdf_path):
     """
-    Convierte un archivo Excel a PDF de manera robusta.
-    Usa una instancia NUEVA de Excel (DispatchEx) para evitar conflictos.
+    Convierte un archivo Excel a PDF de manera robusta y multiplataforma.
+    - Windows: Usa COM (Excel.Application)
+    - Linux: Usa LibreOffice (soffice)
     """
-    excel = None
-    workbook = None
-    
     # Rutas absolutas
     abs_input = os.path.abspath(input_excel_path)
     abs_output = os.path.abspath(output_pdf_path)
@@ -21,11 +19,27 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path):
         print(f"❌ Error: No se encuentra el archivo: {abs_input}")
         return
 
+    current_os = platform.system()
+    
+    if current_os == "Windows":
+        _convert_windows(abs_input, abs_output)
+    elif current_os == "Linux":
+        _convert_linux(abs_input, abs_output)
+    else:
+        print(f"❌ SO no soportado para conversión directa: {current_os}")
+
+def _convert_windows(abs_input, abs_output):
+    import win32com.client
+    import pythoncom
+
+    excel = None
+    workbook = None
+    
     try:
         # Inicializar contexto COM (necesario si se corre en hilos o entornos complejos)
         pythoncom.CoInitialize()
         
-        print(f"🔄 Iniciando Excel (Instancia Fresca) para: {os.path.basename(input_excel_path)}...")
+        print(f"🔄 [Windows] Iniciando Excel (Instancia Fresca) para: {os.path.basename(abs_input)}...")
         # DispatchEx FUERZA una nueva instancia de Excel, ignorando las que estén colgadas
         excel = win32com.client.DispatchEx("Excel.Application")
         excel.Visible = False
@@ -66,7 +80,7 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path):
         print(f"✅ Conversión completada: {abs_output}")
 
     except Exception as e:
-        print(f"❌ Error CRÍTICO durante la conversión: {e}")
+        print(f"❌ Error CRÍTICO durante la conversión Windows: {e}")
         # Intentar imprimir traceback si es un error COM
         import traceback
         traceback.print_exc()
@@ -89,19 +103,53 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path):
         # Pequeña pausa para dejar que Windows mate el proceso
         time.sleep(1)
 
+def _convert_linux(abs_input, abs_output):
+    print(f"🔄 [Linux] Iniciando LibreOffice para: {os.path.basename(abs_input)}...")
+    
+    # Directorio de salida (LibreOffice escribe en el dir especificado)
+    output_dir = os.path.dirname(abs_output)
+    
+    # Comando soffice (headless)
+    # --convert-to pdf --outdir <dir> <input_file>
+    cmd = [
+        "libreoffice", "--headless", "--convert-to", "pdf",
+        "--outdir", output_dir,
+        abs_input
+    ]
+    
+    try:
+        # Borrar PDF previo si existe
+        if os.path.exists(abs_output):
+            os.remove(abs_output)
+
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+        print("   📄 Salida LibreOffice:", result.stdout.decode())
+        
+        # LibreOffice guarda con el mismo nombre base.
+        # Si el usuario pidió otro nombre, hay que renombrar
+        base_name = os.path.splitext(os.path.basename(abs_input))[0] + ".pdf"
+        created_pdf = os.path.join(output_dir, base_name)
+        
+        if created_pdf != abs_output and os.path.exists(created_pdf):
+             os.rename(created_pdf, abs_output)
+             
+        if os.path.exists(abs_output):
+            print(f"✅ Conversión completada: {abs_output}")
+        else:
+            print(f"❌ Error: No se generó el PDF en la ruta esperada: {abs_output}")
+
+    except subprocess.CalledProcessError as e:
+         print(f"❌ Error ejecutando LibreOffice: {e.stderr.decode()}")
+    except FileNotFoundError:
+         print("❌ Error: 'libreoffice' no encontrado en el PATH.")
+
 if __name__ == "__main__":
     # Archivos Harcoded por el usuario
-    input_file_v2 = "Data/250828-CCS-BoQ WF-mapped-Castelluccio & Valleverde.xlsx"
-    output_file_v2 = "Data/pdf/250828-CCS-BoQ WF-mapped-Castelluccio & Valleverde.pdf"
-    
-    input_file_v3 = "Data/BoQ_EPC_Wind Power Plant.xlsx" 
-    output_file_v3 = "Data/pdf/BoQ_EPC_Wind Power Plant.pdf"
+    input_file_v2 = "Data/Legacy/v2.xlsx" # Ejemplo genérico para testing
+    output_file_v2 = "Data/Legacy/v2.pdf"
     
     # Crear directorio pdf si no existe
     os.makedirs(os.path.dirname(output_file_v2), exist_ok=True)
 
-    print("--- INICIO DE CONVERSIÓN V2 ---")
+    print("--- INICIO DE CONVERSIÓN ---")
     convert_excel_to_pdf(input_file_v2, output_file_v2)
-    
-    print("\n--- INICIO DE CONVERSIÓN V3 ---")
-    convert_excel_to_pdf(input_file_v3, output_file_v3)

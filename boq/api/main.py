@@ -1,0 +1,172 @@
+from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException, BackgroundTasks, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordRequestForm
+from fastapi.responses import FileResponse
+from typing import List, Optional
+import shutil
+import os
+import uuid
+
+from .auth import Token, authenticate_user, create_access_token, get_current_active_user, fake_users_db
+from .service import job_manager, Job, JobStatus
+from .wrapper import run_pipeline_wrapper  # This will be created next
+
+# Import feedback models
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from models.boq_models import FeedbackSubmission, MappingCorrection
+
+app = FastAPI(title="BoQ Extractor API", version="1.0.0")
+
+# --- CORS ---
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Adjust in production
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# --- Directories ---
+UPLOAD_DIR = "Data/uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+# --- Auth Endpoints ---
+
+@app.post("/token", response_model=Token)
+async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends()):
+    user = authenticate_user(fake_users_db, form_data.username, form_data.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    # access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    # access_token = create_access_token(
+    #     data={"sub": user.username}, expires_delta=access_token_expires
+    # )
+    
+    # DEV MODE: Return static token
+    access_token = "dev-static-secret-token"
+    return {"access_token": access_token, "token_type": "bearer"}
+
+@app.get("/users/me")
+async def read_users_me(current_user = Depends(get_current_active_user)):
+    return current_user
+
+# --- Process Endpoints ---
+
+@app.post("/upload", response_model=Job)
+async def upload_files(
+    background_tasks: BackgroundTasks,
+    file_v2: UploadFile = File(...),
+    file_v3: Optional[UploadFile] = File(None), # Optional, can use default if not provided
+    technology: str = Form("PV"),
+    current_user = Depends(get_current_active_user)
+):
+    """
+    Uploads Excel/PDF files and starts the background processing job.
+    """
+    job = job_manager.create_job(technology)
+    
+    # Save files
+    job_dir = os.path.join(UPLOAD_DIR, job.id)
+    os.makedirs(job_dir, exist_ok=True)
+    
+    v2_path = os.path.join(job_dir, f"v2_{file_v2.filename}")
+    with open(v2_path, "wb") as buffer:
+        shutil.copyfileobj(file_v2.file, buffer)
+        
+    v3_path = None
+    if file_v3:
+        v3_path = os.path.join(job_dir, f"v3_{file_v3.filename}")
+        with open(v3_path, "wb") as buffer:
+            shutil.copyfileobj(file_v3.file, buffer)
+    
+    # Start background task
+    background_tasks.add_task(run_pipeline_wrapper, job.id, v2_path, v3_path, technology)
+    
+    return job
+
+@app.get("/status/{job_id}", response_model=Job)
+async def get_status(job_id: str, current_user = Depends(get_current_active_user)):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+@app.get("/result/{job_id}")
+async def get_result(job_id: str, current_user = Depends(get_current_active_user)):
+    job = job_manager.get_job(job_id)
+    if not job or job.status != JobStatus.COMPLETED or not job.result_path:
+        raise HTTPException(status_code=404, detail="Result not ready or job not found")
+    
+    # Check if result file exists
+    if not os.path.exists(job.result_path):
+         raise HTTPException(status_code=500, detail="Result file missing on server")
+    
+    return FileResponse(
+        job.result_path, 
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=os.path.basename(job.result_path)
+    )
+
+@app.get("/result/{job_id}/json")
+async def get_result_json(job_id: str, current_user = Depends(get_current_active_user)):
+    job = job_manager.get_job(job_id)
+    if not job or job.status != JobStatus.COMPLETED or not job.result_path:
+        raise HTTPException(status_code=404, detail="Result not ready or job not found")
+    
+    # Assuming result path is .../boq_mapped.xlsx
+    # The JSON report is .../mapping_report.json
+    
+    report_path = job.result_path.replace("boq_mapped.xlsx", "mapping_report.json")
+    
+    if not os.path.exists(report_path):
+         raise HTTPException(status_code=500, detail="JSON Report file missing on server")
+
+    return FileResponse(report_path, media_type="application/json")
+
+
+# --- Feedback Endpoints ---
+@app.post("/feedback/{job_id}")
+async def submit_feedback(
+    job_id: str,
+    feedback: FeedbackSubmission,
+    current_user = Depends(get_current_active_user)
+):
+    """
+    Save user feedback/corrections for mapping review.
+    Stores corrections in a JSON file alongside the job results.
+    """
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    # Save feedback to job directory
+    job_dir = os.path.dirname(job.result_path) if job.result_path else os.path.join(UPLOAD_DIR, job_id)
+    feedback_path = os.path.join(job_dir, "user_feedback.json")
+    
+    # Add timestamp
+    from datetime import datetime
+    feedback.submitted_at = datetime.now().isoformat()
+    
+    with open(feedback_path, 'w', encoding='utf-8') as f:
+        import json
+        json.dump(feedback.dict(), f, indent=2, ensure_ascii=False)
+    
+    return {"message": "Feedback saved successfully", "corrections_count": len(feedback.corrections)}
+
+
+# --- Legacy/Mock Endpoints for Data Page ---
+@app.post("/process-boq")
+async def process_boq_legacy(file: UploadFile = File(...), current_user = Depends(get_current_active_user)):
+    return [
+        {"id": "mock1", "detected": "Mock Item 1 (Legacy)", "suggestions": ["Opt A", "Opt B"]},
+        {"id": "mock2", "detected": "Mock Item 2 (Legacy)", "suggestions": ["Opt C"]}
+    ]
+
+@app.post("/confirm-mappings")
+async def confirm_mappings_legacy(mappings: dict, current_user = Depends(get_current_active_user)):
+    return {"message": "Legacy mappings confirmed (Mock)"}
