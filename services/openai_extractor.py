@@ -138,6 +138,7 @@ Para calcular el score (0.0 a 1.0), DEBES evaluar holísticamente:
 Responde ÚNICAMENTE con JSON en este formato exacto:
 {{
     "best_match_v3_id": "id del mejor match",
+    "global_rule_applied": true/false (solo si seguiste una de las *** REGLAS GLOBALES DE FEEDBACK ***),
     "top_5_suggestions": [
         {{
             "v3_item_id": "id",
@@ -172,6 +173,8 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
                 v3_item_id=s['v3_item_id'],
                 v3_description=s['v3_description'],
                 v3_full_item=original_cand.get('item_obj') if original_cand else None, # Inyectar objeto completo
+                v3_chapter=original_cand.get('chapter', "") if original_cand else "",
+                v3_subchapter=original_cand.get('subchapter', "") if original_cand else "",
                 score=s['score'],
                 reasoning=s['reasoning'],
                 source="LLM"
@@ -180,11 +183,25 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             # Reintegrar contexto espacial perdido en el roundtrip del JSON
             if original_cand:
                 if original_cand.get('prev_item'):
-                    # Convertir dict a NeighborContext
-                    ms.prev_item = NeighborContext(**original_cand['prev_item'])
+                    # Convertir dict a NeighborContext incluyendo ubicación si existe (el dict original puede no tenerlo explícito, se asume mismo cap/sub si no se dice lo contrario o se deja vacío)
+                    prev_data = original_cand['prev_item']
+                    # Intentar inferir ubicación del vecino si es posible (por ahora dejamos vacío o pasamos lo que haya)
+                    ms.prev_item = NeighborContext(
+                        id=prev_data['id'],
+                        description=prev_data['description'],
+                        unit=prev_data['unit'],
+                        chapter=prev_data.get('chapter', ""), # Si existiera en el futuro
+                        subchapter=prev_data.get('subchapter', "")
+                    )
                 if original_cand.get('next_item'):
-                    # Convertir dict a NeighborContext
-                    ms.next_item = NeighborContext(**original_cand['next_item'])
+                    next_data = original_cand['next_item']
+                    ms.next_item = NeighborContext(
+                        id=next_data['id'],
+                        description=next_data['description'],
+                        unit=next_data['unit'],
+                        chapter=next_data.get('chapter', ""),
+                        subchapter=next_data.get('subchapter', "")
+                    )
             
             suggestions.append(ms)
         
@@ -192,8 +209,11 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             v2_item_id=v2_item_ctx['id'],
             v2_description=v2_item_ctx['item_obj'].description,
             v2_full_item=v2_item_ctx.get('item_obj'), # Inyectar objeto completo V2
+            v2_chapter=v2_item_ctx.get('chapter_desc', ""),
+            v2_subchapter=v2_item_ctx.get('subchapter_desc', ""),
             best_match_v3_id=result.get("best_match_v3_id"),
             historical_match_used=(len(precedents) > 0),
+            global_rule_used=result.get("global_rule_applied", False),
             top_5_suggestions=suggestions
         )
     

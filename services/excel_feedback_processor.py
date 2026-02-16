@@ -111,11 +111,20 @@ class ExcelFeedbackProcessor:
             try:
                 row_data = row.where(pd.notnull(row), None).to_dict()
                 
-                # Obtener info del ítem origen (V2)
+                # Intentar obtener info del ítem origen (V2) con nombres flexibles
+                v2_id_col = next((c for c in df.columns if "v2_item_id" in str(c).lower() or "id v2" in str(c).lower()), None)
+                v2_desc_col = next((c for c in df.columns if "v2_description" in str(c).lower() or "descripción v2" in str(c).lower()), None)
+                v2_chap_col = next((c for c in df.columns if "v2_chapter" in str(c).lower() or "capítulo v2" in str(c).lower()), None)
+                v2_sub_col = next((c for c in df.columns if "v2_subchapter" in str(c).lower() or "subcapítulo v2" in str(c).lower()), None)
+
+                # Fallback a parsear la columna de info si no existen columnas separadas
                 v2_info = self._parse_v3_info(row_data.get(info_col))
-                v2_id = v2_info["id"]
-                v2_desc = v2_info["desc"]
+                
+                v2_id = row_data.get(v2_id_col) or v2_info["id"]
+                v2_desc = row_data.get(v2_desc_col) or v2_info["desc"]
                 v2_unit = v2_info["unit"]
+                v2_chap = row_data.get(v2_chap_col) or ""
+                v2_sub = row_data.get(v2_sub_col) or ""
                 
                 if not v2_id or not v2_desc:
                     continue
@@ -145,8 +154,17 @@ class ExcelFeedbackProcessor:
                 # 3. Guardar Feedback Basado en la Intención de la IA
                 if analysis.intent in [MatchResolution.VALIDATE, MatchResolution.CORRECT]:
                     if analysis.suggested_v3_id:
+                        # RECONSTRUCCIÓN DE CONTEXTO RICO PARA SIMILITUD RAG
+                        # Debe coincidir con boq_utils.flatten_boq_items
+                        rich_context = (
+                            f"Capítulo: {v2_chap} | "
+                            f"Subcapítulo: {v2_sub} | "
+                            f"Ítem: {v2_desc} | "
+                            f"Unidad: {v2_unit or ''}"
+                        ).strip()
+
                         self.feedback_manager.add_feedback(
-                            v2_text=f"{v2_desc} | {v2_unit or ''}",
+                            v2_text=rich_context,
                             v3_id=analysis.suggested_v3_id,
                             v3_desc="Validado/Corregido por humano (Procesado por IA)",
                             comment=analysis.reasoning,

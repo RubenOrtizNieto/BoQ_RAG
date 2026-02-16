@@ -13,7 +13,7 @@ class BoQItem(BaseModel):
     quantity: float
     unit_price: float
     total_price: float
-    notes: str = Field(default="", description="Explicaciones y notas adicionales")
+    notes: Optional[str] = Field(default="", description="Explicaciones y notas adicionales")
     characteristics: Optional[List[str]] = Field(default_factory=list, description="Caracteristicas adicionales")
     # Contexto para embeddings (no se exporta al JSON final si se excluye)
     context_embedding: Optional[List[float]] = Field(default=None, exclude=True)
@@ -83,10 +83,12 @@ class FeedbackDatabase(BaseModel):
 class MatchSuggestion(BaseModel):
     v3_item_id: str
     v3_description: str
-    v3_full_item: Optional[BoQItem] = None  # Detalle completo del ítem V3 sugerido
+    v3_full_item: Optional[BoQItem] = None
+    v3_chapter: Optional[str] = ""
+    v3_subchapter: Optional[str] = ""
     score: float
     reasoning: str
-    source: str = "Vector"  # "Vector" o "History"
+    source: str = "LLM" # LLM, Historical, Rule
     # Contexto Espacial (Vecinos)
     prev_item: Optional[NeighborContext] = None
     next_item: Optional[NeighborContext] = None
@@ -97,6 +99,9 @@ class ItemMapping(BaseModel):
     v2_full_item: Optional[BoQItem] = None  # Detalle completo del ítem V2 original
     best_match_v3_id: Optional[str] = None
     historical_match_used: bool = False
+    global_rule_used: bool = False
+    v2_chapter: Optional[str] = ""
+    v2_subchapter: Optional[str] = ""
     top_5_suggestions: List[MatchSuggestion] = Field(default_factory=list)
 
 class MappingReport(BaseModel):
