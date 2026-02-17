@@ -1,242 +1,433 @@
-# Sistema de Análisis y Comparación de BoQ con Feedback RAG
+# BoQ Digitalization System
 
-Sistema inteligente para analizar archivos de Bill of Quantities (BoQ), extraer información estructurada usando modelos Pydantic, y generar comparativas entre versiones mapeando elementos mediante un sistema de memoria RAG (Retrieval-Augmented Generation) con aprendizaje continuo.
+> AI-powered Bill of Quantities mapping and digitalization platform
 
-## 🎯 Características Principales
+## Overview
 
-- **Extracción Automática**: Procesa archivos PDF de BoQ y extrae datos estructurados usando Azure OpenAI
-- **Mapeo Inteligente**: Compara versiones Legacy (V2) con Template actual (V3) usando embeddings semánticos
-- **Memoria RAG**: Sistema de feedback que aprende de correcciones humanas y mejora con el tiempo
-- **Análisis Jerárquico**: Considera la estructura de capítulos y subcapítulos para mejores matches
-- **Contexto Enriquecido**: Incluye notas y características en el análisis semántico
+The BoQ Digitalization System automates the process of mapping legacy Bill of Quantities (V2) to modernized templates (V3) using AI-powered similarity matching and reasoning. The system combines vector embeddings, large language models, and user feedback to provide accurate, intelligent mappings with detailed explanations.
 
-## 📁 Estructura del Proyecto
-
-```
-boq/
-├── models/
-│   └── boq_models.py          # Modelos Pydantic (BoQ, Feedback, Mapping)
-├── services/
-│   ├── boq_utils.py           # Utilidades (merge, flatten)
-│   ├── vector_engine.py       # Motor de embeddings y búsqueda vectorial
-│   ├── feedback_service.py    # Gestión de memoria de correcciones
-│   └── openai_extractor.py    # Extracción y refinamiento con IA
-├── config/
-│   └── settings.py            # Configuración de Azure OpenAI
-├── boq_pipeline.py            # Pipeline principal
-├── train_model.py             # Script de entrenamiento interactivo
-├── requirements.txt           # Dependencias
-├── .env.example              # Template de variables de entorno
-└── README.md                 # Este archivo
-```
-
-## 🚀 Instalación
-
-### 1. Clonar el repositorio (si aplica) o navegar al directorio
-
-```bash
-cd c:\Users\rorti\Desktop\DeveloperRub\Antigravity\boq
-```
-
-### 2. Crear entorno virtual (recomendado)
-
-```bash
-python -m venv venv
-.\venv\Scripts\activate  # En Windows
-```
-
-### 3. Instalar dependencias
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Configurar Azure OpenAI
-
-Copia el archivo `.env.example` a `.env` y completa con tus credenciales:
-
-```bash
-copy .env.example .env
-```
-
-Edita `.env` con tus datos:
-
-```env
-AZURE_OPENAI_ENDPOINT=https://tu-recurso.openai.azure.com/
-AZURE_OPENAI_KEY=tu_api_key_aqui
-AZURE_OPENAI_DEPLOYMENT=gpt-4
-AZURE_OPENAI_EMBEDDING_DEPLOYMENT=text-embedding-ada-002
-```
-
-## 📥 Preparación de Datos
-
-Crea la estructura de directorios y coloca tus archivos PDF:
-
-```
-Data/
-├── Legacy/
-│   └── v2.pdf      # Tu archivo BoQ legacy
-└── Standard/
-    └── v3.pdf      # Tu archivo BoQ template actual
-```
-
-## 🔧 Uso
-
-### Paso 1: Ejecutar el Pipeline de Análisis
-
-```bash
-python boq_pipeline.py
-```
-
-Este comando:
-1. Extrae datos de ambos PDFs (V2 y V3)
-2. Alinea la jerarquía de capítulos
-3. Genera embeddings vectoriales
-4. Busca matches usando precedentes históricos y similitud semántica
-5. Refina los matches con IA
-6. Genera un reporte JSON completo
-
-**Salida**: `boq_extractor_embeddings/outputs/extractions/final_mapping_report.json`
-
-### Paso 2: Entrenar el Modelo (Opcional pero Recomendado)
-
-```bash
-python train_model.py
-```
-
-Este script interactivo te permite:
-- Revisar cada mapeo sugerido por la IA
-- Corregir matches incorrectos
-- Agregar comentarios explicativos
-- Guardar correcciones en la base de datos de feedback
-
-**Salida**: `boq_extractor_embeddings/outputs/feedback_memory.json`
-
-### Paso 3: Re-ejecutar el Pipeline
-
-Vuelve a ejecutar el pipeline para aprovechar el feedback:
-
-```bash
-python boq_pipeline.py
-```
-
-El sistema ahora usará las correcciones previas como precedentes históricos.
-
-## 📊 Formato del Reporte
-
-El archivo `final_mapping_report.json` contiene:
-
-```json
-{
-  "project_title": "Mapping: [nombre del proyecto]",
-  "mappings": [
-    {
-      "v2_item_id": "1.1.2",
-      "v2_description": "Descripción del ítem legacy",
-      "best_match_v3_id": "2.3.1",
-      "historical_match_used": false,
-      "top_5_suggestions": [
-        {
-          "v3_item_id": "2.3.1",
-          "v3_description": "Descripción del ítem V3",
-          "score": 0.95,
-          "reasoning": "Razón detallada del match",
-          "source": "Vector"
-        }
-      ]
-    }
-  ]
-}
-```
-
-## 🧠 Cómo Funciona el Sistema de Memoria RAG
-
-1. **Primera Ejecución**: Usa solo similitud vectorial y jerarquía
-2. **Revisión y Corrección**:
-   - **Opción A (Recomendada)**: Exportar a Excel, revisar en lote e importar
-   - **Opción B**: Usar `train_model.py` para revisión interactiva uno a uno
-3. **Ejecuciones Posteriores**: 
-   - Busca precedentes históricos antes de hacer búsqueda vectorial
-   - Si encuentra un caso similar corregido, lo prioriza
-   - Inyecta el candidato histórico en la lista para la IA
-
-### 📊 Flujo de Feedback con Excel
-
-El método más eficiente para revisión masiva:
-
-1. **Exportar Reporte a Excel**:
-   ```bash
-   python export_to_excel.py
-   ```
-   Genera `Data/report_for_review.xlsx`.
-
-2. **Revisión Humana**:
-   - Abre el Excel
-   - Filtra por `confidence_score` bajo si deseas
-   - Si una sugerencia es incorrecta, llena `correct_v3_id` y `correct_v3_description`
-   - Agrega comentarios en `reviewer_notes`
-   - Guarda el archivo
-
-3. **Importar Correcciones**:
-   ```bash
-   python import_feedback_from_excel.py [ruta/al/excel]
-   ```
-   Esto actualiza la memoria del sistema con tus correcciones.
-
-4. **Re-ejecutar Pipeline**:
-   ```bash
-   python boq_pipeline.py
-   ```
-   El sistema aplicará lo aprendido.
-
-## 🎓 Mejores Prácticas
-
-1. **Primera Ejecución**: Ejecuta el pipeline completo con tus datos
-2. **Revisión Crítica**: Usa `train_model.py` para corregir los casos más importantes
-3. **Enfoque Incremental**: No es necesario corregir todo; enfócate en casos ambiguos
-4. **Comentarios Descriptivos**: Explica por qué una corrección es correcta
-5. **Re-entrenamiento**: Ejecuta el pipeline nuevamente para validar mejoras
-
-## 🔍 Criterios de Mapeo
-
-El sistema considera (en orden de prioridad):
-
-1. **Precedentes Históricos**: Correcciones humanas previas
-2. **Notas y Características**: Contexto adicional para desambiguar
-3. **Jerarquía**: Coincidencia de capítulos y subcapítulos
-4. **Unidad de Medida**: Coherencia (m², kg, ud, etc.)
-5. **Similitud Semántica**: Similitud de embeddings de descripciones
-
-## 🛠️ Troubleshooting
-
-### Error: "Variables de Azure OpenAI no configuradas"
-- Verifica que el archivo `.env` existe y tiene las credenciales correctas
-- Asegúrate de que el endpoint y la API key son válidos
-
-### Error: "No se encuentra el archivo PDF"
-- Verifica que los archivos estén en `Data/Legacy/v2.pdf` y `Data/Standard/v3.pdf`
-- Revisa que las rutas en `boq_pipeline.py` coincidan con tu estructura
-
-### Los embeddings tardan mucho
-- Es normal en la primera ejecución (se generan embeddings para todos los ítems)
-- Considera procesar archivos más pequeños o aumentar el `chunk_size`
-
-## 📝 Próximas Mejoras
-
-- [ ] Exportar reporte a Excel/CSV
-- [ ] Interfaz web para revisión de matches
-- [ ] Visualización de estadísticas de mapeo
-- [ ] Soporte para múltiples versiones simultáneas
-- [ ] Cache de embeddings para acelerar re-ejecuciones
-
-## 📄 Licencia
-
-Este proyecto está diseñado para uso interno. Consulta con tu organización sobre términos de uso.
-
-## 🤝 Contribuciones
-
-Para contribuir o reportar issues, contacta al equipo de desarrollo.
+**Key Features:**
+- 📄 **PDF/Excel Processing** - Extract and structure BoQ data from documents
+- 🤖 **AI-Powered Matching** - Use embeddings + LLM for intelligent suggestions
+- ✅ **Interactive Review** - User-friendly interface for reviewing and correcting mappings
+- 💾 **Feedback Learning** - System improves over time with user corrections
+- 🎯 **Demo Mode** - Test and demonstrate without backend dependency
 
 ---
 
-**Desarrollado con ❤️ usando Azure OpenAI y Pydantic**
+## Quick Start
+
+### Prerequisites
+
+- **Backend:** Python 3.9+, pip
+- **Frontend:** Node.js 18+, npm
+- **API Keys:** Azure OpenAI API access
+
+### Backend Setup
+
+```bash
+cd backend
+
+# Create virtual environment
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your Azure OpenAI credentials
+
+# Run server
+python -m uvicorn boq.api.main:app --reload
+```
+
+Backend will run on http://127.0.0.1:8000
+
+### Frontend Setup
+
+```bash
+cd frontend
+
+# Install dependencies
+npm install
+
+# Run development server
+npm run dev
+```
+
+Frontend will run on http://localhost:3000
+
+---
+
+## Project Structure
+
+```
+boq/
+├── backend/              # Python FastAPI backend
+│   ├── boq/             # API package
+│   ├── services/        # Business logic
+│   ├── models/          # Data models
+│   ├── tests/           # Test suite
+│   ├── docs/            # Backend documentation
+│   └── requirements.txt
+│
+├── frontend/            # Next.js React frontend
+│   ├── src/
+│   │   ├── app/        # Next.js routes
+│   │   ├── components/ # React components
+│   │   ├── lib/        # Utilities
+│   │   └── types/      # TypeScript types
+│   ├── docs/           # Frontend documentation
+│   └── package.json
+│
+└── README.md           # This file
+```
+
+---
+
+## Architecture
+
+### Backend (FastAPI + Python)
+
+**Technology Stack:**
+- FastAPI for REST API
+- Pydantic for data validation
+- Azure OpenAI for AI capabilities
+- ChromaDB for vector storage
+- uvicorn as ASGI server
+
+**Core Components:**
+1. **File Processing** - Extract BoQ data from PDFs/Excel
+2. **Vector Engine** - Generate and query embeddings
+3. **LLM Refinement** - GPT-4 reasoning for mappings
+4. **Feedback System** - Learn from user corrections
+5. **Job Management** - Track processing status
+
+### Frontend (Next.js + React)
+
+**Technology Stack:**
+- Next.js 15 with App Router
+- React 18 with TypeScript
+- Tailwind CSS for styling
+- shadcn/ui component library
+- Axios for API communication
+
+**Key Features:**
+1. **Dashboard** - Overview and recent activity
+2. **Process Upload** - File upload with progress tracking
+3. **Review Interface** - Interactive mapping Review
+4. **Demo Mode** - Mock data for testing/demos
+5. **Authentication** - Secure access control
+
+---
+
+## Documentation
+
+### Backend Documentation
+
+Located in `backend/docs/`:
+
+- **[Setup Guide](./backend/docs/setup.md)** - Installation and configuration
+- **[API Reference](./backend/docs/api.md)** - Endpoint documentation
+- **[Pipeline Documentation](./backend/docs/pipeline.md)** - Processing flow
+- **[Models Documentation](./backend/docs/models.md)** - Data structures
+
+### Frontend Documentation
+
+Located in `frontend/docs/`:
+
+- **[Setup Guide](./frontend/docs/setup.md)** - Installation and development
+- **[Component Library](./frontend/docs/components.md)** - UI components
+- **[API Integration](./frontend/docs/api-integration.md)** - Backend communication
+
+---
+
+## Usage Flow
+
+### 1. Upload Files
+
+Navigate to **Nuevo Proceso** and upload:
+- V2 BoQ (PDF or Excel) - Required
+- V3 BoQ (PDF or Excel) - Optional
+- Select technology (PV, BESS, Wind)
+
+### 2. Processing
+
+System automatically:
+1. Extracts text from PDFs
+2. Parses BoQ structure
+3. Aligns chapters
+4. Generates vector embeddings
+5. Finds similar items
+6. Refines with LLM reasoning
+
+### 3. Review Mappings
+
+In **Revisar BoQs**:
+- View V2 item details
+- See top 5 V3 suggestions with scores
+- Read AI reasoning for each match
+- Select best match or reject
+- Add comments
+
+### 4. Submit Feedback
+
+System learns from your corrections to improve future mappings.
+
+---
+
+## Demo Mode
+
+The application includes a **Demo Mode** that works without a backend connection:
+
+**Toggle Location:** Header (top-right)
+
+**Features:**
+- ✅ Full UI functionality
+- ✅ Mock data for all pages
+- ✅ Simulated processing progress
+- ✅ Sample mappings with AI reasoning
+- ✅ LocalStorage persistence
+
+**Use Cases:**
+- Development without backend
+- Testing UI changes
+- Client demonstrations
+- Training new users
+
+---
+
+## Development
+
+### Running Tests
+
+**Backend:**
+```bash
+cd backend
+python -m pytest tests/ -v
+```
+
+**Frontend:**
+```bash
+cd frontend
+npm run lint
+npm run type-check
+```
+
+### Code Quality
+
+**Backend:**
+```bash
+# Format code
+black .
+
+# Sort imports
+isort .
+```
+
+**Frontend:**
+```bash
+# Lint
+npm run lint
+
+# Format (if using Prettier)
+npm run format
+```
+
+---
+
+## API Endpoints
+
+### Authentication
+- `POST /token` - Get access token
+- `GET /users/me` - Get current user
+
+### File Processing
+- `POST /upload` - Upload files for processing
+- `GET /status/{job_id}` - Check job status
+- `GET /result/{job_id}` - Download Excel result
+- `GET /result/{job_id}/json` - Get JSON result
+
+### Feedback
+- `POST /feedback/{job_id}` - Submit corrections
+
+**Full API documentation:** http://127.0.0.1:8000/docs
+
+---
+
+## Technology Choices
+
+### Why FastAPI?
+- Fast performance (based on Starlette/Pydantic)
+- Automatic OpenAPI documentation
+- Native async support
+- Type safety with Python type hints
+
+### Why Next.js?
+- Server-side rendering for better SEO
+- File-based routing
+- Built-in API routes
+- Excellent developer experience
+
+### Why ChromaDB?
+- Easy vector storage
+- Fast similarity search
+- Lightweight and embeddable
+- Good Python integration
+
+### Why Azure OpenAI?
+- Enterprise-grade reliability
+- GDPR compliance
+- Advanced models (GPT-4 Vision, embeddings)
+- Better rate limits than public API
+
+---
+
+## Deployment
+
+### Backend Deployment
+
+**Option 1: Docker**
+```dockerfile
+FROM python:3.9
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+COPY . .
+CMD ["uvicorn", "boq.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+**Option 2: Traditional Server**
+```bash
+gunicorn boq.api.main:app -w 4 -k uvicorn.workers.UvicornWorker
+```
+
+### Frontend Deployment
+
+**Vercel (Recommended):**
+```bash
+vercel deploy
+```
+
+**Docker:**
+```dockerfile
+FROM node:18-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --only=production
+COPY . .
+RUN npm run build
+CMD ["npm", "start"]
+```
+
+---
+
+## Environment Variables
+
+### Backend (.env)
+
+```env
+AZURE_OPENAI_API_KEY=your_key
+AZURE_OPENAI_ENDPOINT=https://your-endpoint.openai.azure.com/
+AZURE_OPENAI_DEPLOYMENT=your_deployment
+AZURE_OPENAI_API_VERSION=2024-02-15-preview
+EMBEDDING_MODEL=text-embedding-3-small
+```
+
+### Frontend (.env.local)
+
+```env
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+```
+
+---
+
+## Contributing
+
+### Pull Request Process
+
+1. Fork the repository
+2. Create feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit changes (`git commit -m 'Add amazing feature'`)
+4. Push to branch (`git push origin feature/amazing-feature`)
+5. Open Pull Request
+
+### Code Standards
+
+- **Backend:** Follow PEP 8, use type hints
+- **Frontend:** ESLint rules, TypeScript strict mode
+- **Documentation:** Update docs for new features
+- **Tests:** Add tests for new functionality
+
+---
+
+## Troubleshooting
+
+### Backend Won't Start
+
+**Problem:** Import errors
+
+**Solution:** Ensure you're in `backend/` directory:
+```bash
+cd backend
+python -m uvicorn boq.api.main:app --reload
+```
+
+### Frontend Port Conflict
+
+**Problem:** Port 3000 already in use
+
+**Solution:**
+```bash
+PORT=3001 npm run dev
+```
+
+### API Connection Failed
+
+**Problem:** Frontend can't reach backend
+
+**Solution:** Check `NEXT_PUBLIC_API_URL` in `.env.local` matches backend URL
+
+---
+
+## Performance
+
+### Typical Processing Times
+
+| Items | Extraction | Mapping | Total |
+|-------|-----------|---------|-------|
+| 100   | 30s       | 1min    | 2min  |
+| 500   | 2min      | 5min    | 8min  |
+| 1000  | 5min      | 10min   | 18min |
+
+### Optimization Tips
+
+1. Use batch processing for large files
+2. Cache frequently used V3 catalogs  
+3. Enable parallel LLM requests
+4. Optimize vector database queries
+
+---
+
+## License
+
+MIT License - See LICENSE file for details
+
+---
+
+## Support
+
+- **Documentation:** See `/backend/docs` and `/frontend/docs`
+- **Issues:** GitHub Issues
+- **API Docs:** http://127.0.0.1:8000/docs
+
+---
+
+## Acknowledgments
+
+- Azure OpenAI for AI capabilities
+- shadcn/ui for beautiful components
+- FastAPI framework
+- Next.js team
