@@ -1,6 +1,9 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { useDataMode } from '@/contexts/data-mode-context';
+import { ModeBadge } from '@/components/mode-badge';
+import { mockBoqsList } from '@/lib/mock-data';
 import {
   Card,
   CardContent,
@@ -19,32 +22,12 @@ import { Badge } from '@/components/ui/badge';
 import { ListChecks } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 
-const digitizedBoqs = [
-  {
-    id: 'project-alpha',
-    name: 'Project Alpha',
-    items: 250,
-    confirmed: 245,
-    lastUpdate: '2024-07-28',
-  },
-  {
-    id: 'project-beta',
-    name: 'Project Beta',
-    items: 1500,
-    confirmed: 1250,
-    lastUpdate: '2024-07-27',
-  },
-  {
-    id: 'project-gamma',
-    name: 'Project Gamma',
-    items: 80,
-    confirmed: 30,
-    lastUpdate: '2024-07-25',
-  },
-];
-
 export default function ReviewV3Page() {
   const router = useRouter();
+  const { isDemo } = useDataMode();
+
+  // Use mock data in demo mode, would fetch from /jobs?status=completed API in real mode
+  const digitizedBoqs = isDemo ? mockBoqsList : [];
 
   const handleBoqClick = (boqId: string) => {
     router.push(`/review/v3/${boqId}`);
@@ -59,7 +42,10 @@ export default function ReviewV3Page() {
 
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="text-3xl font-bold tracking-tight">Consultar BoQs Digitalizados</h1>
+      <div className="flex items-center gap-2">
+        <h1 className="text-3xl font-bold tracking-tight">Consultar BoQs Digitalizados</h1>
+        <ModeBadge />
+      </div>
       <p className="text-muted-foreground -mt-6">
         Seleccione un BoQ para revisar los mapeos de sus capítulos e items.
       </p>
@@ -72,35 +58,41 @@ export default function ReviewV3Page() {
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nombre del BoQ</TableHead>
-                <TableHead>Progreso</TableHead>
-                <TableHead>Estado</TableHead>
-                <TableHead className="text-right">Última Actualización</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {digitizedBoqs.map((boq) => (
-                <TableRow key={boq.id} onClick={() => handleBoqClick(boq.id)} className="cursor-pointer">
-                  <TableCell className="font-semibold">{boq.name}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Progress value={(boq.confirmed / boq.items) * 100} className="w-40" />
-                      <span className="text-xs text-muted-foreground">{boq.confirmed} / {boq.items}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    {getStatus(boq.confirmed, boq.items)}
-                  </TableCell>
-                  <TableCell className="text-right text-muted-foreground">
-                    {boq.lastUpdate}
-                  </TableCell>
+          {digitizedBoqs.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Nombre del BoQ</TableHead>
+                  <TableHead>Progreso</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="text-right">Última Actualización</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {digitizedBoqs.map((boq) => (
+                  <TableRow key={boq.id} onClick={() => handleBoqClick(boq.id)} className="cursor-pointer">
+                    <TableCell className="font-semibold">{boq.name}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2">
+                        <Progress value={(boq.confirmed / boq.items) * 100} className="w-40" />
+                        <span className="text-xs text-muted-foreground">{boq.confirmed} / {boq.items}</span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {getStatus(boq.confirmed, boq.items)}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {boq.lastUpdate}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No hay BoQs disponibles. En modo Real, aquí se mostrarían los jobs completados.
+            </p>
+          )}
         </CardContent>
       </Card>
     </div>

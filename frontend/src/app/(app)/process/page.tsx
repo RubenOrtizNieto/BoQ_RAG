@@ -8,9 +8,13 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { Trash2, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
-import api from '@/lib/api';
+import api, { API_BASE_URL } from '@/lib/api';
+import { useDataMode } from '@/contexts/data-mode-context';
+import { ModeBadge } from '@/components/mode-badge';
+import { createMockProgressSimulator } from '@/lib/mock-data';
 
 export default function ProcessPage() {
+    const { isDemo } = useDataMode();
     const [fileV2, setFileV2] = useState<File | null>(null);
     const [fileV3, setFileV3] = useState<File | null>(null);
     const [technology, setTechnology] = useState('PV');
@@ -33,7 +37,7 @@ export default function ProcessPage() {
     };
 
     const startProcess = async () => {
-        if (!fileV2) {
+        if (!fileV2 && !isDemo) {
             setError("Please upload the V2 Excel file.");
             return;
         }
@@ -42,8 +46,26 @@ export default function ProcessPage() {
         setError(null);
         setStatus(null);
 
+        if (isDemo) {
+            // Demo mode: simulate background job
+            const mockJobId = 'mock-job-' + Date.now();
+            setJobId(mockJobId);
+
+            // Start mock progress simulation
+            const cleanup = createMockProgressSimulator((updatedJob) => {
+                setStatus(updatedJob);
+                if (updatedJob.progress === 100) {
+                    setLoading(false);
+                    playSound();
+                }
+            });
+
+            return;
+        }
+
+        // Real mode: actual API call
         const formData = new FormData();
-        formData.append('file_v2', fileV2);
+        formData.append('file_v2', fileV2!);
         if (fileV3) formData.append('file_v3', fileV3);
         formData.append('technology', technology);
 
@@ -61,8 +83,11 @@ export default function ProcessPage() {
         }
     };
 
-    // --- Polling ---
+    // --- Polling (only in real mode) ---
     useEffect(() => {
+        // Skip polling in demo mode
+        if (isDemo) return;
+
         let interval: NodeJS.Timeout;
 
         if (jobId && (!status || status.status !== 'completed' && status.status !== 'failed')) {
@@ -86,7 +111,7 @@ export default function ProcessPage() {
             }, 2000);
         }
         return () => clearInterval(interval);
-    }, [jobId, status]);
+    }, [jobId, status, isDemo]);
 
 
     const reset = () => {
@@ -102,7 +127,10 @@ export default function ProcessPage() {
     return (
         <div className="flex flex-col gap-8 p-8 max-w-4xl mx-auto">
             <div className="flex items-center justify-between">
-                <h1 className="text-3xl font-bold tracking-tight">Nuevo Proceso de Mapeo</h1>
+                <div className="flex items-center gap-2">
+                    <h1 className="text-3xl font-bold tracking-tight">Nuevo Proceso de Mapeo</h1>
+                    <ModeBadge />
+                </div>
                 <Button variant="outline" onClick={reset} disabled={loading}>Reset</Button>
             </div>
 
@@ -186,11 +214,11 @@ export default function ProcessPage() {
                                         </div>
                                         <div className="flex gap-4 w-full">
                                             <Button className="flex-1" variant="outline" asChild>
-                                                <a href="/review/v2">Ir a Revisión</a>
+                                                <a href={`/review/v2?jobId=${jobId}`}>Ir a Revisión</a>
                                             </Button>
                                             <Button className="flex-1" variant="default" asChild>
                                                 {/* Direct download link */}
-                                                <a href={`${API_URL}/result/${jobId}`} target="_blank">Descargar Excel</a>
+                                                <a href={`${API_BASE_URL}/result/${jobId}`} target="_blank">Descargar Excel</a>
                                             </Button>
                                         </div>
                                     </div>

@@ -8,63 +8,35 @@ import {
   SidebarMenu,
   SidebarMenuItem,
   SidebarMenuButton,
-  SidebarFooter,
 } from '@/components/ui/sidebar';
 import {
   ListChecks,
   History,
   FileUp,
-  Settings,
-  LogOut,
   Package,
 } from 'lucide-react';
 import Link from 'next/link';
-import { Button } from './ui/button';
 
 const menuItems = [
   {
     href: '/dashboard',
-    label: 'Registro de cambios',
+    label: 'Dashboard',
     icon: History,
   },
   {
-    href: '/review/v3',
-    label: 'Revisión V3-céntrica',
-    icon: ListChecks,
-  },
-  {
-    href: '/review/v2',
-    label: 'Revisión V2-céntrica',
-    icon: ListChecks,
-  },
-  {
-    href: '/data',
-    label: 'Import',
+    href: '/process',
+    label: 'Nuevo Proceso',
     icon: FileUp,
+  },
+  {
+    href: '/review/v3',
+    label: 'Revisión',
+    icon: ListChecks,
   },
 ];
 
 export function AppSidebar() {
   const pathname = usePathname();
-
-  // A little helper to manage the base path for active states
-  const getBasePath = (path: string) => {
-    if (path === '/') return '/';
-    const segments = path.split('/');
-    if (segments.length > 2) {
-      // For paths like /review/v3/project-alpha, we want the base to be /review/v3
-      return `/${segments[1]}/${segments[2]}`;
-    }
-    return path;
-  };
-
-  const currentBasePath = getBasePath(pathname);
-
-  const fixPath = (path: string) => {
-    const fixed = path === '/' ? '/_dummy' : path;
-    const appPath = `/app${fixed}`;
-    return appPath.replace('/_dummy', '');
-  }
 
   const isActive = (href: string) => {
     if (href === '/') {
@@ -88,42 +60,21 @@ export function AppSidebar() {
         <SidebarMenu>
           {menuItems.map((item) => (
             <SidebarMenuItem key={item.href}>
-              <Link href={item.href} legacyBehavior passHref>
-                <SidebarMenuButton
-                  isActive={isActive(item.href)}
-                  variant="default"
-                  size="default"
-                >
+              <SidebarMenuButton
+                asChild
+                isActive={isActive(item.href)}
+                variant="default"
+                size="default"
+              >
+                <Link href={item.href}>
                   <item.icon className="h-4 w-4" />
                   <span>{item.label}</span>
-                </SidebarMenuButton>
-              </Link>
+                </Link>
+              </SidebarMenuButton>
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
       </SidebarContent>
-      <SidebarFooter className="p-2">
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <Link href="/account" legacyBehavior passHref>
-              <SidebarMenuButton
-                isActive={pathname === '/account'}
-              >
-                <Settings className="h-4 w-4" />
-                <span>Account</span>
-              </SidebarMenuButton>
-            </Link>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <Link href="/login" legacyBehavior passHref>
-              <SidebarMenuButton>
-                <LogOut className="h-4 w-4" />
-                <span>Log Out</span>
-              </SidebarMenuButton>
-            </Link>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
     </Sidebar>
   );
 }

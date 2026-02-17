@@ -1,3 +1,8 @@
+'use client';
+
+import { useDataMode } from '@/contexts/data-mode-context';
+import { ModeBadge } from '@/components/mode-badge';
+import { mockDashboardMetrics } from '@/lib/mock-data';
 import {
   Card,
   CardContent,
@@ -15,71 +20,32 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { CheckCircle2, Package, History, ListTree } from 'lucide-react';
 
-const kpiData = [
-  {
-    title: 'V3 Items',
-    value: '10,450',
-    icon: <Package className="h-6 w-6 text-muted-foreground" />,
-  },
-  {
-    title: 'V2 Items',
-    value: '8,320',
-    icon: <Package className="h-6 w-6 text-muted-foreground" />,
-  },
-  {
-    title: 'Confirmed Mappings',
-    value: '75.4%',
-    icon: <CheckCircle2 className="h-6 w-6 text-muted-foreground" />,
-  },
-  {
-    title: 'Total Suggestions',
-    value: '45,123',
-    icon: <ListTree className="h-6 w-6 text-muted-foreground" />,
-  },
-];
-
-const recentChanges = [
-  {
-    id: 1,
-    user: 'Alice',
-    item: 'W.CONMAN.692',
-    action: 'Confirmed',
-    timestamp: '2 mins ago',
-  },
-  {
-    id: 2,
-    user: 'Bob',
-    item: 'ELEWOR.MCS_FO_010',
-    action: 'Reviewed',
-    timestamp: '15 mins ago',
-  },
-  {
-    id: 3,
-    user: 'Alice',
-    item: 'W.METSTA.643',
-    action: 'Suggestion Added',
-    timestamp: '1 hour ago',
-  },
-  {
-    id: 4,
-    user: 'Charlie',
-    item: 'CIVIL.EXCAVATION.01',
-    action: 'Confirmed',
-    timestamp: '3 hours ago',
-  },
-  {
-    id: 5,
-    user: 'Bob',
-    item: 'MECH.PIPING.SUPPORT',
-    action: 'Commented',
-    timestamp: '5 hours ago',
-  },
-];
-
 export default function DashboardPage() {
+  const { isDemo } = useDataMode();
+
+  // Use mock data in demo mode, would fetch from API in real mode
+  const kpiData = isDemo ? mockDashboardMetrics.kpis.map((kpi, index) => ({
+    ...kpi,
+    icon: index === 0 ? <Package className="h-6 w-6 text-muted-foreground" /> :
+      index === 1 ? <Package className="h-6 w-6 text-muted-foreground" /> :
+        index === 2 ? <CheckCircle2 className="h-6 w-6 text-muted-foreground" /> :
+          <ListTree className="h-6 w-6 text-muted-foreground" />
+  })) : [
+    // Would fetch from /dashboard/metrics API in real mode
+    { title: 'V3 Items', value: '...', icon: <Package className="h-6 w-6 text-muted-foreground" /> },
+    { title: 'V2 Items', value: '...', icon: <Package className="h-6 w-6 text-muted-foreground" /> },
+    { title: 'Confirmed Mappings', value: '...', icon: <CheckCircle2 className="h-6 w-6 text-muted-foreground" /> },
+    { title: 'Total Suggestions', value: '...', icon: <ListTree className="h-6 w-6 text-muted-foreground" /> },
+  ];
+
+  const recentChanges = isDemo ? mockDashboardMetrics.recentChanges : [];
+
   return (
     <div className="flex flex-col gap-8">
-      <h1 className="text-3xl font-bold tracking-tight">Registro de cambios</h1>
+      <div className="flex items-center gap-2">
+        <h1 className="text-3xl font-bold tracking-tight">Registro de cambios</h1>
+        <ModeBadge />
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {kpiData.map((kpi) => (
@@ -103,32 +69,36 @@ export default function DashboardPage() {
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>User</TableHead>
-                <TableHead>Item</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead className="text-right">Timestamp</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {recentChanges.map((change) => (
-                <TableRow key={change.id}>
-                  <TableCell className="font-medium">{change.user}</TableCell>
-                  <TableCell className="font-mono text-xs">
-                    {change.item}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{change.action}</Badge>
-                  </TableCell>
-                  <TableCell className="text-right text-muted-foreground">
-                    {change.timestamp}
-                  </TableCell>
+          {recentChanges.length > 0 ? (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>User</TableHead>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead className="text-right">Timestamp</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {recentChanges.map((change) => (
+                  <TableRow key={change.id}>
+                    <TableCell className="font-medium">{change.user}</TableCell>
+                    <TableCell className="font-mono text-xs">
+                      {change.item}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary">{change.action}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {change.timestamp}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          ) : (
+            <p className="text-sm text-muted-foreground">No hay cambios recientes disponibles.</p>
+          )}
         </CardContent>
       </Card>
     </div>

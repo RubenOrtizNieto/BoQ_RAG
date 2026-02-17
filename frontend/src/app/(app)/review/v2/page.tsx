@@ -3,6 +3,9 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '@/lib/api';
+import { useDataMode } from '@/contexts/data-mode-context';
+import { ModeBadge } from '@/components/mode-badge';
+import { mockMappingReport } from '@/lib/mock-data';
 import { MappingItem, MappingReport, FeedbackSubmission } from '@/types/mapping';
 import { MappingCard } from '@/components/MappingCard';
 import { Button } from '@/components/ui/button';
@@ -17,6 +20,7 @@ export default function ReviewV2Page() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { toast } = useToast();
+  const { isDemo } = useDataMode();
   const jobId = searchParams.get('jobId');
 
   const [mappings, setMappings] = useState<MappingItem[]>([]);
@@ -28,8 +32,17 @@ export default function ReviewV2Page() {
 
   useEffect(() => {
     async function fetchData() {
+      // In demo mode, use mock data
+      if (isDemo) {
+        const report: MappingReport = mockMappingReport;
+        processReport(report);
+        setLoading(false);
+        return;
+      }
+
+      // Real mode: fetch from API
       if (!jobId) {
-        setError('No job ID provided');
+        setError('No se proporcionó ID del proceso. Por favor, inicia un nuevo proceso desde la página de procesamiento.');
         setLoading(false);
         return;
       }
@@ -37,37 +50,7 @@ export default function ReviewV2Page() {
       try {
         const response = await api.get(`/result/${jobId}/json`);
         const report: MappingReport = response.data;
-
-        const items: MappingItem[] = report.mappings.map((m) => ({
-          ...m,
-          selected_v3_id: m.best_match_v3_id,
-          status: m.best_match_v3_id ? 'confirmed' : 'pending',
-          comment: '',
-          top_5_suggestions: m.top_5_suggestions.map(s => ({
-            id: s.v3_item_id,
-            description: s.v3_description,
-            unit: s.v3_full_item?.unit || '',
-            quantity: s.v3_full_item?.quantity || 0,
-            unit_price: s.v3_full_item?.unit_price || 0,
-            score: s.score,
-            reasoning: s.reasoning,
-            source: s.source as 'LLM' | 'embedding',
-            chapter: s.v3_chapter || '',
-            subchapter: s.v3_subchapter || '',
-            prev_neighbor: s.prev_item ? {
-              id: s.prev_item.id,
-              description: s.prev_item.description,
-              unit: s.prev_item.unit
-            } : null,
-            next_neighbor: s.next_item ? {
-              id: s.next_item.id,
-              description: s.next_item.description,
-              unit: s.next_item.unit
-            } : null
-          }))
-        }));
-
-        setMappings(items);
+        processReport(report);
         setLoading(false);
       } catch (err: any) {
         console.error(err);
@@ -76,8 +59,42 @@ export default function ReviewV2Page() {
       }
     }
 
+    function processReport(report: MappingReport) {
+
+      const items: MappingItem[] = report.mappings.map((m) => ({
+        ...m,
+        selected_v3_id: m.best_match_v3_id,
+        status: m.best_match_v3_id ? 'confirmed' : 'pending',
+        comment: '',
+        top_5_suggestions: m.top_5_suggestions.map(s => ({
+          id: s.v3_item_id,
+          description: s.v3_description,
+          unit: s.v3_full_item?.unit || '',
+          quantity: s.v3_full_item?.quantity || 0,
+          unit_price: s.v3_full_item?.unit_price || 0,
+          score: s.score,
+          reasoning: s.reasoning,
+          source: s.source as 'LLM' | 'embedding',
+          chapter: s.v3_chapter || '',
+          subchapter: s.v3_subchapter || '',
+          prev_neighbor: s.prev_item ? {
+            id: s.prev_item.id,
+            description: s.prev_item.description,
+            unit: s.prev_item.unit
+          } : null,
+          next_neighbor: s.next_item ? {
+            id: s.next_item.id,
+            description: s.next_item.description,
+            unit: s.next_item.unit
+          } : null
+        }))
+      }));
+
+      setMappings(items);
+    }
+
     fetchData();
-  }, [jobId]);
+  }, [jobId, isDemo]);
 
   const filteredMappings = mappings.filter(m => {
     if (filterStatus === 'all') return true;
@@ -98,26 +115,35 @@ export default function ReviewV2Page() {
   };
 
   const handleSave = async () => {
-    if (!jobId) return;
-
     setSaving(true);
     try {
-      const feedback: FeedbackSubmission = {
-        job_id: jobId,
-        corrections: mappings.map(m => ({
-          v2_item_id: m.v2_item_id,
-          selected_v3_id: m.selected_v3_id,
-          status: m.status,
-          comment: m.comment
-        }))
-      };
+      if (isDemo) {
+        // Mock save in demo mode
+        await new Promise(resolve => setTimeout(resolve, 500));
+        toast({
+          title: 'Demo Mode',
+          description: 'Feedback guardado en modo demo (no se persiste).',
+        });
+      } else {
+        // Real save
+        if (!jobId) return;
+        const feedback: FeedbackSubmission = {
+          job_id: jobId,
+          corrections: mappings.map(m => ({
+            v2_item_id: m.v2_item_id,
+            selected_v3_id: m.selected_v3_id,
+            status: m.status,
+            comment: m.comment
+          }))
+        };
 
-      await api.post(`/feedback/${jobId}`, feedback);
+        await api.post(`/feedback/${jobId}`, feedback);
 
-      toast({
-        title: 'Feedback guardado',
-        description: `Se guardaron ${mappings.length} correcciones exitosamente.`,
-      });
+        toast({
+          title: 'Feedback guardado',
+          description: `Se guardaron ${mappings.length} correcciones exitosamente.`,
+        });
+      }
     } catch (err: any) {
       console.error(err);
       toast({
@@ -143,6 +169,13 @@ export default function ReviewV2Page() {
   };
 
   const handleDownload = () => {
+    if (isDemo) {
+      toast({
+        title: 'Demo Mode',
+        description: 'Descarga no disponible en modo demo.',
+      });
+      return;
+    }
     window.open(`http://127.0.0.1:8000/result/${jobId}`, '_blank');
   };
 
@@ -194,7 +227,10 @@ export default function ReviewV2Page() {
     <div className="p-6 max-w-5xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Revisión de Mapeo</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-3xl font-bold">Revisión de Mapeo</h1>
+            <ModeBadge />
+          </div>
           <p className="text-muted-foreground">Job ID: {jobId}</p>
         </div>
         <div className="flex gap-2">
@@ -237,20 +273,22 @@ export default function ReviewV2Page() {
         </CardContent>
       </Card>
 
-      {currentMapping && (
-        <>
-          <div className="flex items-center justify-between text-sm text-muted-foreground">
-            <span>Item {currentIndex + 1} de {filteredMappings.length} {filterStatus !== 'all' ? `(${filterStatus})` : ''}</span>
-          </div>
+      {
+        currentMapping && (
+          <>
+            <div className="flex items-center justify-between text-sm text-muted-foreground">
+              <span>Item {currentIndex + 1} de {filteredMappings.length} {filterStatus !== 'all' ? `(${filterStatus})` : ''}</span>
+            </div>
 
-          <MappingCard
-            mapping={currentMapping}
-            onStatusChange={(status) => updateMapping(currentIndex, { status })}
-            onSelectionChange={(v3_id) => updateMapping(currentIndex, { selected_v3_id: v3_id })}
-            onCommentChange={(comment) => updateMapping(currentIndex, { comment })}
-          />
-        </>
-      )}
+            <MappingCard
+              mapping={currentMapping}
+              onStatusChange={(status) => updateMapping(currentIndex, { status })}
+              onSelectionChange={(v3_id) => updateMapping(currentIndex, { selected_v3_id: v3_id })}
+              onCommentChange={(comment) => updateMapping(currentIndex, { comment })}
+            />
+          </>
+        )
+      }
 
       <div className="flex items-center justify-between">
         <Button
@@ -286,6 +324,6 @@ export default function ReviewV2Page() {
           <ChevronRight className="h-4 w-4 ml-2" />
         </Button>
       </div>
-    </div>
+    </div >
   );
 }
