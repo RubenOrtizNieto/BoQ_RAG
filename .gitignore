@@ -1,8 +1,14 @@
-# Archivos de Python
+# =============================================================================
+# PYTHON BACKEND
+# =============================================================================
+
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
+
+# Distribution / packaging
 .Python
 build/
 develop-eggs/
@@ -10,52 +16,246 @@ dist/
 downloads/
 eggs/
 .eggs/
-# IMPORTANTE: Solo ignorar lib/ en backend, NO frontend/src/lib/
+# CRITICAL: Only ignore Python lib folders in backend, NOT frontend/src/lib/
 backend/lib/
 backend/lib64/
 parts/
 sdist/
 var/
 wheels/
+pip-wheel-metadata/
+share/python-wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+MANIFEST
 
-# Entornos virtuales
+# Virtual environments
 venv/
 ENV/
 env/
 .venv/
+env.bak/
+venv.bak/
 
-# Variables de entorno
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+
+# =============================================================================
+# ENVIRONMENT VARIABLES & SECRETS
+# =============================================================================
+
+# CRITICAL: Never commit secrets
 .env
+.env.*
+!.env.example
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
 
-# Outputs y datos generados
+# API keys and credentials
+*.key
+*.pem
+*.crt
+*.p12
+secrets/
+credentials/
+
+# =============================================================================
+# PROJECT DATA & OUTPUTS
+# =============================================================================
+
+# Generated embeddings and vector data (large, regenerable)
 boq_extractor_embeddings/
-Data/
 
-# IDEs
+# Data files (may contain sensitive project data)
+Data/
+data/
+*.xlsx
+*.xls
+*.csv
+*.pdf
+# EXCEPTION: Allow example/test data in specific folders
+!backend/tests/fixtures/*.xlsx
+!backend/tests/fixtures/*.pdf
+
+# Exported results
+output/
+exports/
+results/
+
+# =============================================================================
+# FRONTEND / NODE.JS
+# =============================================================================
+
+# Dependencies
+frontend/node_modules/
+node_modules/
+
+# Build outputs
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/dist/
+
+# Cache and temp
+frontend/.turbo/
+frontend/.cache/
+.next/
+.turbo/
+
+# Testing
+frontend/coverage/
+
+# Genkit
+frontend/.genkit/
+.genkit/
+
+# Vercel
+.vercel
+
+# TypeScript
+*.tsbuildinfo
+frontend/next-env.d.ts
+
+# Firebase
+firebase-debug.log
+firestore-debug.log
+
+# =============================================================================
+# IDE & EDITORS
+# =============================================================================
+
+# VSCode
 .vscode/
+*.code-workspace
+
+# IntelliJ / PyCharm
 .idea/
+*.iml
+*.iws
+*.ipr
+
+# Vim
 *.swp
 *.swo
 *~
+.vim/
 
-# Sistema operativo
+# Emacs
+*~
+\#*\#
+.emacs.desktop
+.emacs.desktop.lock
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# =============================================================================
+# OPERATING SYSTEM
+# =============================================================================
+
+# macOS
 .DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
 Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+Desktop.ini
+$RECYCLE.BIN/
 
-# Logs
+# Linux
+*~
+.directory
+.Trash-*
+
+# =============================================================================
+# LOGS & DEBUGGING
+# =============================================================================
+
 *.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+lerna-debug.log*
 
-# Archivos de descarga y comprimidos
+# =============================================================================
+# ARCHIVES (typically not needed in source control)
+# =============================================================================
+
 *.zip
+*.tar
 *.tar.gz
 *.rar
+*.7z
 
-# Frontend
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/dist/
-frontend/.turbo/
+# =============================================================================
+# TEMPORARY FILES
+# =============================================================================
+
+tmp/
+temp/
+*.tmp
+*.bak
+*.backup
+*.old
+
+# =============================================================================
+# PYTHON LEGACY (for safety)
+# =============================================================================
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# pyenv
+.python-version
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath
+*.sage.py
+
+# Spyder
+.spyderproject
+.spyproject
+
+# Rope
+.ropeproject
+
+# mkdocs
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre
+.pyre/
