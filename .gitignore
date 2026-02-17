@@ -10,8 +10,9 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+# IMPORTANTE: Solo ignorar lib/ en backend, NO frontend/src/lib/
+backend/lib/
+backend/lib64/
 parts/
 sdist/
 var/
