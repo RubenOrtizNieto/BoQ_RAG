@@ -36,11 +36,14 @@ class UserInDB(User):
 # --- Mock Database ---
 # In a real app, use a proper DB. For this prototype, we mock a user.
 # User: admin / Password: password123
+# Pre-computed bcrypt hash for "password123" to avoid import-time hashing issues
+# Generated with: bcrypt.hashpw(b"password123", bcrypt.gensalt()).decode()
 fake_users_db = {
     "admin": {
         "username": "admin",
         "email": "admin@example.com",
-        "hashed_password": pwd_context.hash("password123"),
+        # Pre-computed hash for "password123"
+        "hashed_password": "$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewY5GyYbYC.8FvO.",
         "disabled": False,
     }
 }

@@ -3,6 +3,7 @@ uvicorn
 python-multipart
 python-jose[cryptography]
 passlib[bcrypt]
+bcrypt>=4.1.0  # Python 3.13 compatibility
 pandas
 openpyxl
 pdfplumber
@@ -11,4 +12,5 @@ azure-identity
 azure-search-documents
 pydantic
 pydantic-settings
-uuid
+python-dotenv
+
