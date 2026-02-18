@@ -13,4 +13,6 @@ azure-search-documents
 pydantic
 pydantic-settings
 python-dotenv
+diskcache>=5.6.3
+
 

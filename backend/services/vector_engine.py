@@ -1,5 +1,7 @@
 import numpy as np
 from typing import List, Dict, Optional
+import os
+import diskcache
 from openai import AzureOpenAI
 from config.settings import (
     AZURE_OPENAI_ENDPOINT_EMBEDDING,
@@ -7,6 +9,10 @@ from config.settings import (
     AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
     AZURE_OPENAI_API_VERSION_EMBEDDING
 )
+
+# Configuración de caché persistente
+CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".cache", "embeddings")
+cache = diskcache.Cache(CACHE_DIR)
 
 client = AzureOpenAI(
     api_key=AZURE_OPENAI_KEY_EMBEDDING,
@@ -16,18 +22,84 @@ client = AzureOpenAI(
 
 def get_embedding(text: str) -> List[float]:
     """
-    Obtiene el embedding de un texto usando Azure OpenAI.
+    Obtiene el embedding de un texto (con caché).
+    Wrapper para get_embeddings_batch para un solo item.
     """
-    try:
-        response = client.embeddings.create(
-            model=AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
-            input=text
-        )
-        return response.data[0].embedding
-    except Exception as e:
-        print(f"Error al obtener embedding: {e}")
-        # Retornar un vector vacío en caso de error
-        return [0.0] * 1536  # Tamaño estándar de embeddings de OpenAI
+    if not text:
+        return [0.0] * 1536
+        
+    results = get_embeddings_batch([text])
+    return results[0]
+
+def get_embeddings_batch(texts: List[str], batch_size: int = 16) -> List[List[float]]:
+    """
+    Obtiene embeddings para una lista de textos usando procesamiento por lotes y caché.
+    
+    Args:
+        texts: Lista de textos a procesar
+        batch_size: Tamaño del lote para la API (default: 16)
+        
+    Returns:
+        Lista de vectores de embedding en el mismo orden
+    """
+    if not texts:
+        return []
+        
+    results = [None] * len(texts)
+    missing_indices = []
+    missing_texts = []
+    
+    # 1. Verificar caché
+    for i, text in enumerate(texts):
+        if not text:
+            results[i] = [0.0] * 1536
+            continue
+            
+        # Normalizar clave de cache (trim y lower para consistencia básica, o raw)
+        # Usamos raw text como key para no afectar semántica
+        cache_key = f"emb_v1_{hash(text)}"
+        cached_val = cache.get(cache_key)
+        
+        if cached_val is not None:
+            results[i] = cached_val
+        else:
+            missing_indices.append(i)
+            missing_texts.append(text)
+            
+    # 2. Procesar faltantes en lotes
+    if missing_texts:
+        print(f"📥 Generando embeddings para {len(missing_texts)} textos nuevos (Cache hit: {len(texts) - len(missing_texts)})")
+        
+        for i in range(0, len(missing_texts), batch_size):
+            batch_texts = missing_texts[i : i + batch_size]
+            batch_indices = missing_indices[i : i + batch_size]
+            
+            try:
+                response = client.embeddings.create(
+                    model=AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
+                    input=batch_texts
+                )
+                
+                # Procesar respuesta
+                for j, data_item in enumerate(response.data):
+                    embedding = data_item.embedding
+                    original_idx = batch_indices[j]
+                    text = batch_texts[j]
+                    
+                    # Guardar en resultados
+                    results[original_idx] = embedding
+                    
+                    # Guardar en caché
+                    cache_key = f"emb_v1_{hash(text)}"
+                    cache.set(cache_key, embedding, expire=None) # Expire=None para persistencia infinita
+                    
+            except Exception as e:
+                print(f"❌ Error en batch de embeddings: {e}")
+                # Fallback: rellenar con ceros para no romper el flujo
+                for idx in batch_indices:
+                     results[idx] = [0.0] * 1536
+                     
+    return results
 
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     """

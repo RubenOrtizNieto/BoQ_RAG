@@ -10,7 +10,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from excel_to_pdf import convert_excel_to_pdf
 from boq_pipeline import process_pdf_in_chunks, align_chapters, flatten_boq_items
-from services.vector_engine import get_embedding, find_top_k_candidates_hierarchical
+from services.vector_engine import get_embedding, get_embeddings_batch, find_top_k_candidates_hierarchical
 from services.openai_extractor import refine_mapping_with_llm
 from services.feedback_service import FeedbackManager
 from models.boq_models import MappingReport, BoQ

@@ -5,7 +5,7 @@ import numpy as np
 import pdfplumber
 from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm
 from services.boq_utils import merge_boq_structures, flatten_boq_items
-from services.vector_engine import get_embedding, find_top_k_candidates_hierarchical
+from services.vector_engine import get_embedding, get_embeddings_batch, find_top_k_candidates_hierarchical
 from services.feedback_service import FeedbackManager
 from models.boq_models import BoQ, MappingReport
 
@@ -77,14 +77,33 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     print("\n🔗 Alineando jerarquía de capítulos...")
     chapter_map = {}
     
-    for c_v2 in boq_v2.chapters:
-        v2_vec = get_embedding(c_v2.description)
+    # Batch processing for V2 chapters
+    v2_descs = [c.description for c in boq_v2.chapters]
+    print(f"   Generando embeddings para {len(v2_descs)} capítulos V2...")
+    v2_embs = get_embeddings_batch(v2_descs)
+    
+    # Batch processing for V3 chapters
+    v3_descs = [c.description for c in boq_v3.chapters]
+    print(f"   Generando embeddings para {len(v3_descs)} capítulos V3...")
+    v3_embs = get_embeddings_batch(v3_descs)
+    
+    for i, c_v2 in enumerate(boq_v2.chapters):
+        v2_vec = v2_embs[i]
         best_match = None
         max_sim = -1
         
-        for c_v3 in boq_v3.chapters:
-            v3_vec = get_embedding(c_v3.description)
-            sim = np.dot(v2_vec, v3_vec) / (np.linalg.norm(v2_vec) * np.linalg.norm(v3_vec))
+        for j, c_v3 in enumerate(boq_v3.chapters):
+            v3_vec = v3_embs[j]
+            
+            # Calculo manual de coseno para evitar overhead de numpy en loop pequeño
+            dot_product = np.dot(v2_vec, v3_vec)
+            norm_v2 = np.linalg.norm(v2_vec)
+            norm_v3 = np.linalg.norm(v3_vec)
+            
+            if norm_v2 == 0 or norm_v3 == 0:
+                sim = 0
+            else:
+                sim = dot_product / (norm_v2 * norm_v3)
             
             if sim > max_sim:
                 max_sim = sim
@@ -120,27 +139,34 @@ def run_full_pipeline(v2_path: str, v3_path: str):
     print("\n[3/5] ALINEACIÓN JERÁRQUICA")
     chapter_mapping = align_chapters(boq_v2, boq_v3)
     
-    # 4. Indexación V3
+    # 4. Indexación Vectorial de V3
     print("\n[4/5] INDEXACIÓN VECTORIAL DE V3")
     v3_flat = flatten_boq_items(boq_v3)
     v3_lookup = {item['id']: item for item in v3_flat}
     
-    print(f"   Generando embeddings para {len(v3_flat)} ítems V3...")
+    # Batch processing V3 items
+    print(f"   Generando embeddings para {len(v3_flat)} ítems V3 (Batch)...")
+    v3_texts = [item['text_for_embedding'] for item in v3_flat]
+    v3_embs = get_embeddings_batch(v3_texts)
+    
     for idx, item in enumerate(v3_flat):
-        item['embedding'] = get_embedding(item['text_for_embedding'])
-        if (idx + 1) % 10 == 0:
-            print(f"   Progreso: {idx + 1}/{len(v3_flat)}")
+        item['embedding'] = v3_embs[idx]
     
     # 5. Mapeo con Memoria RAG
     print("\n[5/5] MAPEO INTELIGENTE CON FEEDBACK RAG")
     v2_flat = flatten_boq_items(boq_v2)
     final_mappings = []
     
-    print(f"   Procesando {len(v2_flat)} ítems V2...")
+    # Batch processing V2 items for initial embeddings
+    print(f"   Generando embeddings para {len(v2_flat)} ítems V2 (Batch)...")
+    v2_texts = [item['text_for_embedding'] for item in v2_flat]
+    v2_embs = get_embeddings_batch(v2_texts)
+    
+    print(f"   Procesando mapeo para {len(v2_flat)} ítems...")
     
     for idx, v2_item in enumerate(v2_flat):
-        # A. Generar embedding del ítem V2
-        v2_vec = get_embedding(v2_item['text_for_embedding'])
+        # A. Usar embedding pre-calculado
+        v2_vec = v2_embs[idx]
         
         # B. Consultar Memoria de Feedback (Múltiples casos)
         precedents = feedback_manager.find_similar_cases(v2_item['text_for_embedding'], threshold=0.82, top_k=3)
