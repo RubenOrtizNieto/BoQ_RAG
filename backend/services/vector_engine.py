@@ -7,12 +7,13 @@ from config.settings import (
     AZURE_OPENAI_ENDPOINT_EMBEDDING,
     AZURE_OPENAI_KEY_EMBEDDING,
     AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
-    AZURE_OPENAI_API_VERSION_EMBEDDING
+    AZURE_OPENAI_API_VERSION_EMBEDDING,
+    CACHE_DIRECTORY,
+    EMBEDDING_BATCH_SIZE as DEFAULT_BATCH_SIZE,
 )
 
-# Configuración de caché persistente
-CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".cache", "embeddings")
-cache = diskcache.Cache(CACHE_DIR)
+# Persistent cache backed by diskcache (SQLite)
+cache = diskcache.Cache(CACHE_DIRECTORY)
 
 client = AzureOpenAI(
     api_key=AZURE_OPENAI_KEY_EMBEDDING,
@@ -31,7 +32,7 @@ def get_embedding(text: str) -> List[float]:
     results = get_embeddings_batch([text])
     return results[0]
 
-def get_embeddings_batch(texts: List[str], batch_size: int = 16) -> List[List[float]]:
+def get_embeddings_batch(texts: List[str], batch_size: int = DEFAULT_BATCH_SIZE) -> List[List[float]]:
     """
     Obtiene embeddings para una lista de textos usando procesamiento por lotes y caché.
     

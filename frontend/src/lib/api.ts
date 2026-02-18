@@ -1,9 +1,10 @@
 import axios from 'axios';
 
-export const API_BASE_URL = 'http://127.0.0.1:8000';
+// Backend API URL - configured via NEXT_PUBLIC_API_URL in .env.local
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000';
 
 const api = axios.create({
-    baseURL: API_BASE_URL, // Python FastAPI backend
+    baseURL: API_BASE_URL,
 });
 
 // Request interceptor to add the auth token header to requests
@@ -11,19 +12,14 @@ api.interceptors.request.use(
     (config) => {
         const token = localStorage.getItem('token');
         if (token) {
-            config.headers['Authorization'] = `Bearer dev-static-secret-token`;
-        } else {
-            // Fallback for dev if no token in storage (though login sets it)
-            config.headers['Authorization'] = `Bearer dev-static-secret-token`;
+            config.headers['Authorization'] = `Bearer ${token}`;
         }
         return config;
     },
     (error) => {
-        Promise.reject(error);
+        return Promise.reject(error);
     }
 );
-
-
 
 export default api;
 
