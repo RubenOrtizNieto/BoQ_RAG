@@ -63,5 +63,21 @@ class JobManager:
             self.jobs[job_id].error = error
             self.jobs[job_id].message = f"Error: {error}"
 
+    def list_jobs(self, limit: int = 50, technology: Optional[str] = None) -> List[Job]:
+        """
+        Returns a list of jobs sorted by creation time (descending).
+        Optional filtering by technology.
+        """
+        all_jobs = list(self.jobs.values())
+        
+        # Filter by technology if provided
+        if technology:
+            all_jobs = [j for j in all_jobs if j.technology.lower() == technology.lower()]
+            
+        # Sort by created_at desc
+        all_jobs.sort(key=lambda x: x.created_at, reverse=True)
+        
+        return all_jobs[:limit]
+
 # Global instance
 job_manager = JobManager()

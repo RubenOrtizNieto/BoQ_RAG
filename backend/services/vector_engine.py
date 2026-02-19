@@ -7,9 +7,11 @@ from config.settings import (
     AZURE_OPENAI_ENDPOINT_EMBEDDING,
     AZURE_OPENAI_KEY_EMBEDDING,
     AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
+    AZURE_OPENAI_DEPLOYMENT_EMBEDDING,
     AZURE_OPENAI_API_VERSION_EMBEDDING,
     CACHE_DIRECTORY,
     EMBEDDING_BATCH_SIZE as DEFAULT_BATCH_SIZE,
+    SPATIAL_CONTEXT_WEIGHT,
 )
 
 # Persistent cache backed by diskcache (SQLite)
@@ -151,7 +153,20 @@ def find_top_k_candidates_hierarchical(
         # Bonus si coincide el capítulo
         chapter_bonus = 0.15 if item['chapter_desc'] == mapped_chapter else 0.0
         
-        final_score = similarity + chapter_bonus
+        # Spatial Context Boost: Check similarity with neighbors
+        spatial_score = 0.0
+        if SPATIAL_CONTEXT_WEIGHT > 0:
+            neighbor_sims = []
+            if idx > 0:
+                neighbor_sims.append(cosine_similarity(query_vec, v3_items[idx-1]['embedding']))
+            if idx < len(v3_items) - 1:
+                neighbor_sims.append(cosine_similarity(query_vec, v3_items[idx+1]['embedding']))
+            
+            if neighbor_sims:
+                avg_neighbor_sim = sum(neighbor_sims) / len(neighbor_sims)
+                spatial_score = avg_neighbor_sim * SPATIAL_CONTEXT_WEIGHT
+
+        final_score = similarity + chapter_bonus + spatial_score
         
         # Obtener vecinos (si existen)
         prev_ctx = None
@@ -181,6 +196,11 @@ def find_top_k_candidates_hierarchical(
             "unit": item['item_obj'].unit,
             "item_obj": item['item_obj'],  # Objeto completo para contexto detallado
             "score": final_score,
+            "components": {
+                "base_sim": similarity,
+                "chapter_bonus": chapter_bonus,
+                "spatial_boost": spatial_score
+            },
             "source": "Vector",
             "prev_item": prev_ctx,
             "next_item": next_ctx

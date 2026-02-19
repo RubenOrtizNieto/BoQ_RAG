@@ -89,6 +89,17 @@ async def upload_files(
     
     return job
 
+@app.get("/jobs", response_model=List[Job])
+async def list_jobs(
+    limit: int = 50, 
+    technology: Optional[str] = None,
+    current_user = Depends(get_current_active_user)
+):
+    """
+    List recent jobs with optional filtering.
+    """
+    return job_manager.list_jobs(limit, technology)
+
 @app.get("/status/{job_id}", response_model=Job)
 async def get_status(job_id: str, current_user = Depends(get_current_active_user)):
     job = job_manager.get_job(job_id)

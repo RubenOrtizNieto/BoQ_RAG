@@ -14,6 +14,12 @@ AZURE_OPENAI_KEY = os.getenv("AZURE_OPENAI_KEY", "")
 AZURE_OPENAI_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4")
 AZURE_OPENAI_API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION", "2024-02-15-preview")
 
+# Hybrid Model Strategy
+# FAST: For simple extractions, summaries, and high-volume tasks (Speed/Cost)
+AZURE_OPENAI_DEPLOYMENT_FAST = os.getenv("AZURE_OPENAI_DEPLOYMENT_FAST", "gpt-35-turbo")
+# REASONING: For complex mapping, CoT, and final decisions (Precision)
+AZURE_OPENAI_DEPLOYMENT_REASONING = os.getenv("AZURE_OPENAI_DEPLOYMENT_REASONING", AZURE_OPENAI_DEPLOYMENT)
+
 # =============================================================================
 # Azure OpenAI - EMBEDDINGS (text-embedding-ada-002)
 # Used by: services/vector_engine.py
@@ -49,6 +55,8 @@ CACHE_DIRECTORY = os.getenv(
     "CACHE_DIRECTORY",
     os.path.join(_BACKEND_DIR, ".cache", "embeddings")
 )
+# Weight applied to the spatial neighbor similarity boost (0.0 to disable)
+SPATIAL_CONTEXT_WEIGHT = float(os.getenv("SPATIAL_CONTEXT_WEIGHT", "0.08"))
 
 # =============================================================================
 # Feature Flags

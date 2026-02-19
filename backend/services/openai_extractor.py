@@ -6,8 +6,11 @@ from config.settings import (
     AZURE_OPENAI_ENDPOINT,
     AZURE_OPENAI_KEY,
     AZURE_OPENAI_DEPLOYMENT,
-    AZURE_OPENAI_API_VERSION
+    AZURE_OPENAI_API_VERSION,
+    ENABLE_FEW_SHOT_PROMPTS
 )
+from services.model_router import get_model_deployment
+from services.few_shot_examples import EXTRACTION_FEW_SHOT_EXAMPLES, MAPPING_FEW_SHOT_EXAMPLES
 
 client = AzureOpenAI(
     api_key=AZURE_OPENAI_KEY,
@@ -19,8 +22,14 @@ def extract_partial_boq(text_chunk: str) -> BoQ:
     """
     Extrae información de BoQ de un fragmento de texto usando Azure OpenAI.
     """
+    prompt_examples = ""
+    if ENABLE_FEW_SHOT_PROMPTS:
+        prompt_examples = f"\nEJEMPLOS DE EXTRACCIÓN:\n{EXTRACTION_FEW_SHOT_EXAMPLES}\n"
+
     prompt = f"""
 Eres un experto Quantity Surveyor. Extrae los datos de este fragmento de presupuesto (BoQ) a JSON estructurado.
+
+{prompt_examples}
 
 REGLAS IMPORTANTES:
 - Respeta la estructura jerárquica: Capítulos -> Subcapítulos -> Ítems
@@ -39,7 +48,7 @@ Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
     
     try:
         response = client.chat.completions.create(
-            model=AZURE_OPENAI_DEPLOYMENT,
+            model=get_model_deployment("extraction"),
             messages=[
                 {"role": "system", "content": "Eres un asistente que devuelve únicamente JSON válido."},
                 {"role": "user", "content": prompt}
@@ -54,6 +63,29 @@ Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
     except Exception as e:
         print(f"Error al procesar chunk: {e}")
         return BoQ(project_name="Error en Extracción", chapters=[])
+
+def compress_candidate_info(c: dict) -> str:
+    """Helper to compress candidate string representation."""
+    desc = c['desc']
+    if len(desc) > 80:
+        desc = desc[:40] + "..." + desc[-35:]
+    
+    score_str = f"{{S:{c['score']:.2f}}}"
+    prev_str = f" <Prev:{c['prev_item']['id']}>" if c.get('prev_item') else ""
+    next_str = f" <Next:{c['next_item']['id']}>" if c.get('next_item') else ""
+    
+    # Extra context only if short
+    extra = ""
+    if c.get('item_obj'):
+        notes = c['item_obj'].notes or ""
+        chars = ",".join(c['item_obj'].characteristics or [])
+        if notes or chars:
+            extra_content = f"{notes} {chars}".strip()
+            if len(extra_content) > 30:
+                extra_content = extra_content[:27] + "..."
+            extra = f" [{extra_content}]"
+
+    return f"[{c['id']}] {desc} ({c['unit']}) {score_str}{extra}{prev_str}{next_str}"
 
 def refine_mapping_with_llm(
     v2_item_ctx: dict,
@@ -99,23 +131,24 @@ Aplica las siguientes reglas SI Y SOLO SI el contexto lo justifica (palabras cla
     candidates_lookup = {c['id']: c for c in candidates}
     
     for c in candidates:
-        prev_str = f" [Prev: {c['prev_item']['id']}]" if c.get('prev_item') else ""
-        next_str = f" [Next: {c['next_item']['id']}]" if c.get('next_item') else ""
-        spatial_ctx = f"{prev_str}{next_str}"
-        
-        # Extraer notas y características si existen en el objeto
-        notes = c.get('item_obj').notes if c.get('item_obj') else ""
-        chars = ", ".join(c.get('item_obj').characteristics) if c.get('item_obj') and c.get('item_obj').characteristics else ""
-        extra_ctx = f" | Notas: {notes} | Caract: {chars}" if notes or chars else ""
-
-        candidates_desc_list.append(
-            f"ID: {c['id']} | Desc: {c['desc']} | Unit: {c['unit']}{extra_ctx} | Score: {c['score']:.4f} | Origen: {c.get('source', 'Vector')}{spatial_ctx}"
-        )
+        candidates_desc_list.append(compress_candidate_info(c))
 
     candidates_str = "\n".join(candidates_desc_list)
 
+    mapping_examples = ""
+    if ENABLE_FEW_SHOT_PROMPTS:
+        mapping_examples = f"\nEJEMPLOS DE MAPEO Y RAZONAMIENTO:\n{MAPPING_FEW_SHOT_EXAMPLES}\n"
+
     prompt = f"""
 Eres un auditor técnico senior especializado en Bills of Quantities. Tu tarea es mapear un ítem de una versión Legacy (V2) a la versión maestra actual (V3).
+
+ESTRATEGIA DE RAZONAMIENTO (Chain-of-Thought):
+1. **ANALIZA V2**: Entiende qué es el ítem, su unidad y sus características.
+2. **ANALIZA EL CONTEXTO ESPACIAL**: Mira los ítems "Prev" y "Next". ¿Son del mismo oficio (ej. eléctrico) o diferente (ej. fontanería)? Esto es CRÍTICO para desambiguar descripciones genéricas como "Zanja" o "Tubería".
+3. **REVISA REGLAS Y PRECEDENTES**: Si hay una Regla Global o un Precedente Histórico que aplique, TIENEN PRIORIDAD TOTAL.
+4. **DECIDE**: Elige el candidato que mejor encaje técnica y contextualmente.
+
+{mapping_examples}
 
 {history_context}
 {rules_context}
@@ -130,14 +163,14 @@ CANDIDATOS V3 DISPONIBLES (Con contexto de vecindad [Prev/Next] para ubicarlos e
 
 CRITERIOS DE CÁLCULO DE CONFIANZA (Score):
 Para calcular el score (0.0 a 1.0), DEBES evaluar holísticamente:
-1. **PRECEDENTE HISTÓRICO**: Si existe un caso similar y aplica al contexto actual, úsalo como guía principal. El score debe ser alto (>0.9).
-2. **Coincidencia Semántica y Técnica**: Descripción, Notas y Características.
-3. **Contexto Espacial**: Si los vecinos coinciden, aumenta la confianza.
-4. **Reglas Globales**: Si una regla aplica por palabras clave, síguela estrictamente.
+1. **PRECEDENTE HISTÓRICO / REGLA**: Si aplica -> Score > 0.95.
+2. **Coincidencia Semántica y Técnica**: Descripción y Unidad coinciden.
+3. **Contexto Espacial**: Si los vecinos confirman el oficio -> Aumenta confianza (+0.1-0.2). Si contradicen -> Reduce confianza o descarta.
 
 Responde ÚNICAMENTE con JSON en este formato exacto:
 {{
-    "best_match_v3_id": "id del mejor match",
+    "thought_trace": "Tu razonamiento paso a paso aquí (Obligatorio)...",
+    "best_match_v3_id": "id del mejor match o null si ninguno sirve",
     "global_rule_applied": true/false (solo si seguiste una de las *** REGLAS GLOBALES DE FEEDBACK ***),
     "top_5_suggestions": [
         {{
@@ -152,7 +185,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
 
     try:
         response = client.chat.completions.create(
-            model=AZURE_OPENAI_DEPLOYMENT,
+            model=get_model_deployment("mapping"),
             messages=[
                 {"role": "system", "content": "Devuelves únicamente JSON válido, sin explicaciones adicionales."},
                 {"role": "user", "content": prompt}
@@ -214,7 +247,8 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             best_match_v3_id=result.get("best_match_v3_id"),
             historical_match_used=(len(precedents) > 0),
             global_rule_used=result.get("global_rule_applied", False),
-            top_5_suggestions=suggestions
+            top_5_suggestions=suggestions,
+            thought_trace=result.get("thought_trace") # Capturar el razonamiento
         )
     
     except Exception as e:
@@ -261,7 +295,7 @@ Responde ÚNICAMENTE con JSON en este formato:
 
     try:
         response = client.chat.completions.create(
-            model=AZURE_OPENAI_DEPLOYMENT,
+            model=get_model_deployment("analysis"),
             messages=[
                 {"role": "system", "content": "Devuelves únicamente JSON estructurado."},
                 {"role": "user", "content": prompt}

@@ -92,6 +92,8 @@ class MatchSuggestion(BaseModel):
     # Contexto Espacial (Vecinos)
     prev_item: Optional[NeighborContext] = None
     next_item: Optional[NeighborContext] = None
+    # Chain-of-Thought
+    thought_trace: Optional[str] = None
 
 class ItemMapping(BaseModel):
     v2_item_id: str
@@ -103,6 +105,8 @@ class ItemMapping(BaseModel):
     v2_chapter: Optional[str] = ""
     v2_subchapter: Optional[str] = ""
     top_5_suggestions: List[MatchSuggestion] = Field(default_factory=list)
+    # Chain-of-Thought
+    thought_trace: Optional[str] = None
 
 class MappingReport(BaseModel):
     project_title: str
