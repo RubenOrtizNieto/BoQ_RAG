@@ -52,3 +52,38 @@ def flatten_boq_items(boq: BoQ) -> List[Dict]:
                     "subchapter_desc": sub.description
                 })
     return flat_items
+
+def process_suffix_variants(boq: BoQ) -> BoQ:
+    """
+    Procesa ítems con sufijos (ej: 1.1_1) y consolida sus características en el ítem base (1.1).
+    Regla:
+    - Base: 1.1
+    - Variante: 1.1_1
+    - Acción: Mover (descripción variante + características variante) -> Base.characteristics
+    """
+    for chap in boq.chapters:
+        for sub in chap.subchapters:
+            # Identificar bases y variantes en este subcapítulo
+            base_items = {item.item_number: item for item in sub.items if "_" not in item.item_number}
+            variant_items = [item for item in sub.items if "_" in item.item_number]
+            
+            for var in variant_items:
+                # Extraer base code (ej: 1.1_1 -> 1.1)
+                base_code = var.item_number.split("_")[0]
+                
+                if base_code in base_items:
+                    base_item = base_items[base_code]
+                    
+                    # Construir texto de característica desde la variante
+                    # Usamos la descripción de la variante como característica distintiva
+                    distinctive_feature = var.description
+                    if var.characteristics:
+                         distinctive_feature += f" ({', '.join(var.characteristics)})"
+                    
+                    # Añadir al base
+                    base_item.characteristics.append(f"[Variante {var.item_number}] {distinctive_feature}")
+            
+            # (Opcional) ¿Eliminamos las variantes del BoQ final o las dejamos?
+            # Por ahora las mantenemos para no perder trazabilidad, pero el base ya está enriquecido.
+            
+    return boq

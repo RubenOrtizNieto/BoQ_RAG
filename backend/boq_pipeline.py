@@ -57,6 +57,11 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
             
             print(f"   [INFO] Procesando páginas {i+1} a {min(i+chunk_size, total_pages)}...")
             partial_boq = extract_partial_boq(chunk_text)
+            
+            # PROCESAMIENTO DE VARIANTES (SUFFIXES)
+            from services.boq_utils import process_suffix_variants
+            partial_boq = process_suffix_variants(partial_boq)
+            
             full_boq = merge_boq_structures(full_boq, partial_boq)
     
     # Guardar el BoQ extraído
@@ -133,9 +138,53 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
     print("\n[1/5] EXTRACCIÓN DE V2 (LEGACY)")
     boq_v2 = process_pdf_in_chunks(v2_path)
     
-    # 2. Extracción de V3 (Maestro)
-    print("\n[2/5] EXTRACCIÓN DE V3 (MAESTRO/TEMPLATE)")
-    boq_v3 = process_pdf_in_chunks(v3_path)
+    # 2. Extracción de V3 (Maestro/Template)
+    print("\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO)")
+    
+    # Rutas base para templates por tecnología
+    template_dir = os.path.join("Data", "Templates", technology)
+    os.makedirs(template_dir, exist_ok=True)
+    
+    v3_json_path = os.path.join(template_dir, "v3_master.json")
+    v3_pdf_path_tech = os.path.join(template_dir, "v3_template.pdf")
+    
+    # A. Verificar si ya existe el JSON procesado
+    if os.path.exists(v3_json_path):
+        print(f"   [CACHE] Template V3 procesado encontrado: {v3_json_path}")
+        print("   Cargando directamente sin re-procesar PDF...")
+        try:
+            with open(v3_json_path, "r", encoding="utf-8") as f:
+                boq_v3 = BoQ.model_validate_json(f.read())
+            print(f"   [SUCCESS] Template V3 cargado ({len(boq_v3.chapters)} capítulos).")
+        except Exception as e:
+            print(f"   [ERROR] Corrupción en cache V3: {e}. Se intentará reprocesar.")
+            if os.path.exists(v3_json_path):
+                os.remove(v3_json_path) # Eliminar corrupto
+            boq_v3 = None
+    else:
+        boq_v3 = None
+
+    # B. Si no existe cache o falló, procesar PDF
+    if not boq_v3:
+        # Buscar PDF específico de tecnología
+        if not os.path.exists(v3_pdf_path_tech):
+             # Fallback a ruta genérica si se pasó en argumentos
+             if os.path.exists(v3_path):
+                 print(f"   [INFO] Usando PDF V3 genérico: {v3_path}")
+                 proc_path = v3_path
+             else:
+                 print(f"[ERROR] No se encuentra PDF de template en {v3_pdf_path_tech} ni en {v3_path}")
+                 return None
+        else:
+             print(f"   [INFO] Usando PDF V3 específico: {v3_pdf_path_tech}")
+             proc_path = v3_pdf_path_tech
+
+        boq_v3 = process_pdf_in_chunks(proc_path)
+        
+        # Guardar en cache para futuro uso
+        print(f"   [CACHE] Guardando resultado V3 para futuros usos en: {v3_json_path}")
+        with open(v3_json_path, "w", encoding="utf-8") as f:
+            f.write(boq_v3.model_dump_json(indent=2))
 
     # 3. Alineación jerárquica
     print("\n[3/5] ALINEACIÓN JERÁRQUICA")
@@ -219,13 +268,15 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
         f.write(report.model_dump_json(indent=2))
     
     # 6. Generación de Excel Relleno (Template V3 Dinámico)
-    # Intentar buscar template específico por tecnología, fallback a genérico
-    template_name = f"v3_template_{technology}.xlsx"
-    v3_excel_template = os.path.join("Data", "Standard", template_name)
+    # Buscar template Excel en la carpeta de la tecnología
+    # template_dir ya fue definido arriba: Data/Templates/{technology}
     
-    # Fallback si no existe específico
+    template_name = "v3_template.xlsx" # Nombre estandar dentro de la carpeta tech
+    v3_excel_template = os.path.join(template_dir, template_name)
+    
+    # Fallback si no existe específico, buscar en standard global (legacy)
     if not os.path.exists(v3_excel_template):
-        print(f"[WARN] Plantilla específica '{template_name}' no encontrada. Buscando genérica 'v3_template.xlsx'.")
+        print(f"[WARN] Plantilla Excel no encontrada en '{v3_excel_template}'. Buscando genérica en Data/Standard/v3_template.xlsx.")
         v3_excel_template = "Data/Standard/v3_template.xlsx"
 
     filled_output = os.path.join(OUTPUT_DIR, f"v3_filled_boq_{technology}_{uuid.uuid4().hex[:6]}.xlsx")

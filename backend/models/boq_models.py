@@ -10,11 +10,11 @@ class BoQItem(BaseModel):
     item_number: str = Field(description="Código del ítem, ej: 1.1.2")
     description: str
     unit: str = Field(description="Unidad de medida: m2, kg, ud...")
-    quantity: float
-    unit_price: float
-    total_price: float
+    quantity: Optional[float] = None
+    unit_price: Optional[float] = None
+    total_price: Optional[float] = None
     notes: Optional[str] = Field(default="", description="Explicaciones y notas adicionales")
-    characteristics: Optional[List[str]] = Field(default_factory=list, description="Caracteristicas adicionales")
+    characteristics: List[str] = Field(default_factory=list, description="Caracteristicas adicionales")
     # Contexto para embeddings (no se exporta al JSON final si se excluye)
     context_embedding: Optional[List[float]] = Field(default=None, exclude=True)
 

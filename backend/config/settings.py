@@ -16,7 +16,7 @@ AZURE_OPENAI_API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION", "2024-02-15-pre
 
 # Hybrid Model Strategy
 # FAST: For simple extractions, summaries, and high-volume tasks (Speed/Cost)
-AZURE_OPENAI_DEPLOYMENT_FAST = os.getenv("AZURE_OPENAI_DEPLOYMENT_FAST", "gpt-35-turbo")
+AZURE_OPENAI_DEPLOYMENT_FAST = os.getenv("AZURE_OPENAI_DEPLOYMENT_FAST", AZURE_OPENAI_DEPLOYMENT)
 # REASONING: For complex mapping, CoT, and final decisions (Precision)
 AZURE_OPENAI_DEPLOYMENT_REASONING = os.getenv("AZURE_OPENAI_DEPLOYMENT_REASONING", AZURE_OPENAI_DEPLOYMENT)
 
@@ -61,9 +61,9 @@ SPATIAL_CONTEXT_WEIGHT = float(os.getenv("SPATIAL_CONTEXT_WEIGHT", "0.08"))
 # =============================================================================
 # Feature Flags
 # =============================================================================
-ENABLE_VALIDATION = os.getenv("ENABLE_VALIDATION", "true").lower() == "true"
-ENABLE_SPATIAL_CONTEXT = os.getenv("ENABLE_SPATIAL_CONTEXT", "true").lower() == "true"
-ENABLE_FEW_SHOT_PROMPTS = os.getenv("ENABLE_FEW_SHOT_PROMPTS", "true").lower() == "true"
+ENABLE_VALIDATION = os.getenv("ENABLE_VALIDATION", "true").lower() == "false"
+ENABLE_SPATIAL_CONTEXT = os.getenv("ENABLE_SPATIAL_CONTEXT", "true").lower() == "false"
+ENABLE_FEW_SHOT_PROMPTS = os.getenv("ENABLE_FEW_SHOT_PROMPTS", "true").lower() == "false"
 
 # =============================================================================
 # Environment
