@@ -71,7 +71,7 @@ def get_embeddings_batch(texts: List[str], batch_size: int = DEFAULT_BATCH_SIZE)
             
     # 2. Procesar faltantes en lotes
     if missing_texts:
-        print(f"📥 Generando embeddings para {len(missing_texts)} textos nuevos (Cache hit: {len(texts) - len(missing_texts)})")
+        print(f"[INFO] Generando embeddings para {len(missing_texts)} textos nuevos (Cache hit: {len(texts) - len(missing_texts)})")
         
         for i in range(0, len(missing_texts), batch_size):
             batch_texts = missing_texts[i : i + batch_size]
@@ -97,7 +97,7 @@ def get_embeddings_batch(texts: List[str], batch_size: int = DEFAULT_BATCH_SIZE)
                     cache.set(cache_key, embedding, expire=None) # Expire=None para persistencia infinita
                     
             except Exception as e:
-                print(f"❌ Error en batch de embeddings: {e}")
+                print(f"[ERROR] Error en batch de embeddings: {e}")
                 # Fallback: rellenar con ceros para no romper el flujo
                 for idx in batch_indices:
                      results[idx] = [0.0] * 1536

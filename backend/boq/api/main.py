@@ -109,33 +109,51 @@ async def get_status(job_id: str, current_user = Depends(get_current_active_user
 
 @app.get("/result/{job_id}")
 async def get_result(job_id: str, current_user = Depends(get_current_active_user)):
+    """
+    Returns the final generated Excel file. 
+    This is now the V3 Filled Template.
+    """
     job = job_manager.get_job(job_id)
-    if not job or job.status != JobStatus.COMPLETED or not job.result_path:
-        raise HTTPException(status_code=404, detail="Result not ready or job not found")
+    if not job:
+          raise HTTPException(status_code=404, detail="Job not found")
+          
+    if job.status != JobStatus.COMPLETED or not job.result_path:
+        # Check if it failed
+        if job.status == JobStatus.FAILED:
+             raise HTTPException(status_code=400, detail=f"Job failed: {job.error}")
+        raise HTTPException(status_code=400, detail="Result not ready yet.")
     
     # Check if result file exists
     if not os.path.exists(job.result_path):
-         raise HTTPException(status_code=500, detail="Result file missing on server")
+         raise HTTPException(status_code=500, detail=f"Result file missing on server: {job.result_path}")
     
+    filename = os.path.basename(job.result_path)
     return FileResponse(
         job.result_path, 
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=os.path.basename(job.result_path)
+        filename=filename
     )
 
 @app.get("/result/{job_id}/json")
 async def get_result_json(job_id: str, current_user = Depends(get_current_active_user)):
     job = job_manager.get_job(job_id)
-    if not job or job.status != JobStatus.COMPLETED or not job.result_path:
-        raise HTTPException(status_code=404, detail="Result not ready or job not found")
+    if not job:
+          raise HTTPException(status_code=404, detail="Job not found")
+
+    # The JSON report is always in the same directory as the result path (or job dir)
+    # We can rely on the job directory structure.
+    # UPLOAD_DIR / job_id / mapping_report.json
     
-    # Assuming result path is .../boq_mapped.xlsx
-    # The JSON report is .../mapping_report.json
-    
-    report_path = job.result_path.replace("boq_mapped.xlsx", "mapping_report.json")
+    job_dir = os.path.join(UPLOAD_DIR, job_id)
+    report_path = os.path.join(job_dir, "mapping_report.json")
     
     if not os.path.exists(report_path):
-         raise HTTPException(status_code=500, detail="JSON Report file missing on server")
+         # Try deriving from result path if logic changed
+         if job.result_path:
+             report_path = os.path.dirname(job.result_path) + "/mapping_report.json"
+             
+    if not os.path.exists(report_path):
+         raise HTTPException(status_code=404, detail="JSON Report file not found")
 
     return FileResponse(report_path, media_type="application/json")
 

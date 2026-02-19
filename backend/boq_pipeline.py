@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import uuid
 import numpy as np
 import pdfplumber
 from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm
@@ -28,7 +29,7 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
     """
     full_boq = BoQ(project_name="Extracción Incremental", chapters=[])
     
-    print(f"\n📄 Procesando PDF: {pdf_path}")
+    print(f"\n[INFO] Procesando PDF: {pdf_path}")
     
     with pdfplumber.open(pdf_path) as pdf:
         total_pages = len(pdf.pages)
@@ -54,7 +55,7 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
                 
                 chunk_text += f"\n--- Página {j+1} ---\n{text}\n{table_text}"
             
-            print(f"   Procesando páginas {i+1} a {min(i+chunk_size, total_pages)}...")
+            print(f"   [INFO] Procesando páginas {i+1} a {min(i+chunk_size, total_pages)}...")
             partial_boq = extract_partial_boq(chunk_text)
             full_boq = merge_boq_structures(full_boq, partial_boq)
     
@@ -63,7 +64,7 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(full_boq.model_dump_json(indent=2))
     
-    print(f"   ✅ BoQ guardado en: {output_file}")
+    print(f"   [SUCCESS] BoQ guardado en: {output_file}")
     
     return full_boq
 
@@ -74,7 +75,7 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     Returns:
         Diccionario de mapeo {descripción_v2: descripción_v3}
     """
-    print("\n🔗 Alineando jerarquía de capítulos...")
+    print("\n[INFO] Alineando jerarquía de capítulos...")
     chapter_map = {}
     
     # Batch processing for V2 chapters
@@ -115,16 +116,17 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     
     return chapter_map
 
-def run_full_pipeline(v2_path: str, v3_path: str):
+def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
     """
     Pipeline completo de extracción, mapeo y generación de reporte.
     
     Args:
         v2_path: Ruta al PDF de la versión Legacy (V2)
         v3_path: Ruta al PDF de la versión Maestra (V3)
+        technology: Tecnología del proyecto (PV, WF, SET, HVL) para seleccionar template Excel.
     """
     print("\n" + "="*80)
-    print("🚀 INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ")
+    print(f"[START] INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ ({technology})")
     print("="*80)
     
     # 1. Extracción de V2 (Legacy)
@@ -172,7 +174,7 @@ def run_full_pipeline(v2_path: str, v3_path: str):
         precedents = feedback_manager.find_similar_cases(v2_item['text_for_embedding'], threshold=0.82, top_k=3)
         
         if precedents:
-            print(f"   🔍 {len(precedents)} precedentes encontrados para {v2_item['id']}")
+            print(f"   [INFO] {len(precedents)} precedentes encontrados para {v2_item['id']}")
         
         # C. Búsqueda Vectorial Estándar
         candidates = find_top_k_candidates_hierarchical(
@@ -216,16 +218,48 @@ def run_full_pipeline(v2_path: str, v3_path: str):
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report.model_dump_json(indent=2))
     
+    # 6. Generación de Excel Relleno (Template V3 Dinámico)
+    # Intentar buscar template específico por tecnología, fallback a genérico
+    template_name = f"v3_template_{technology}.xlsx"
+    v3_excel_template = os.path.join("Data", "Standard", template_name)
+    
+    # Fallback si no existe específico
+    if not os.path.exists(v3_excel_template):
+        print(f"[WARN] Plantilla específica '{template_name}' no encontrada. Buscando genérica 'v3_template.xlsx'.")
+        v3_excel_template = "Data/Standard/v3_template.xlsx"
+
+    filled_output = os.path.join(OUTPUT_DIR, f"v3_filled_boq_{technology}_{uuid.uuid4().hex[:6]}.xlsx")
+    
+    if os.path.exists(v3_excel_template):
+        print(f"\n[6/6] RELLENO DE PLANTILLA V3 ({os.path.basename(v3_excel_template)})")
+        from services.template_filler import TemplateFiller
+        
+        try:
+            filler = TemplateFiller(v3_excel_template)
+            filler.load_template()
+            filler.fill_and_save(report.mappings, filled_output)
+            print(f"   [SUCCESS] Excel generado: {filled_output}")
+            return filled_output # Retornar ruta para la API
+        except Exception as e:
+            print(f"[ERROR] Error al rellenar plantilla: {e}")
+            return None
+    else:
+        print(f"\n[WARN] No se encontró plantilla Excel V3 en: {v3_excel_template}")
+        print("   Saltando paso de relleno de plantilla.")
+        return None
+
     # Estadísticas
     total_items = len(final_mappings)
     with_historical = sum(1 for m in final_mappings if m.historical_match_used)
     
     print("\n" + "="*80)
-    print("✅ PIPELINE COMPLETADO")
+    print("[SUCCESS] PIPELINE COMPLETADO")
     print("="*80)
-    print(f"   📊 Ítems procesados: {total_items}")
-    print(f"   🧠 Matches históricos usados: {with_historical}")
-    print(f"   📄 Reporte generado: {report_path}")
+    print(f"   [INFO] Ítems procesados: {total_items}")
+    print(f"   [INFO] Matches históricos usados: {with_historical}")
+    print(f"   [INFO] Reporte JSON: {report_path}")
+    if os.path.exists(filled_output):
+        print(f"   [INFO] Excel Relleno: {filled_output}")
     print("="*80 + "\n")
 
 if __name__ == "__main__":
@@ -235,14 +269,14 @@ if __name__ == "__main__":
     
     # Verificar que existen los archivos
     if not os.path.exists(v2_pdf):
-        print(f"⚠️  No se encuentra el archivo V2: {v2_pdf}")
+        print(f"[WARN] No se encuentra el archivo V2: {v2_pdf}")
         print("   Coloca tu PDF legacy en Data/Legacy/v2.pdf")
     
     if not os.path.exists(v3_pdf):
-        print(f"⚠️  No se encuentra el archivo V3: {v3_pdf}")
+        print(f"[WARN] No se encuentra el archivo V3: {v3_pdf}")
         print("   Coloca tu PDF template en Data/Standard/v3.pdf")
     
     if os.path.exists(v2_pdf) and os.path.exists(v3_pdf):
         run_full_pipeline(v2_pdf, v3_pdf)
     else:
-        print("\n💡 Para ejecutar el pipeline, asegúrate de tener ambos archivos PDF.")
+        print("\n[INFO] Para ejecutar el pipeline, asegúrate de tener ambos archivos PDF.")
