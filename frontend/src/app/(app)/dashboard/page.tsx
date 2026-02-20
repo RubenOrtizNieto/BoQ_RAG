@@ -39,11 +39,11 @@ export default function DashboardPage() {
   }, [selectedTech]);
 
   const handleCreateNew = () => {
-    router.push('/process');
+    router.push('/data');
   };
 
   const handleJobClick = (jobId: string) => {
-    router.push(`/process/${jobId}`);
+    router.push(`/review/v3/${jobId}`);
   };
 
   return (

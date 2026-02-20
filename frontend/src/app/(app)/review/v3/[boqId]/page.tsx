@@ -52,7 +52,8 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
         const initialStatuses: Record<string, 'confirmed' | 'pending' | 'custom'> = {};
 
         mappedData.forEach((i: any) => {
-          initialMappings[i._uid] = i.best_match_v3_id || (i.top_5_suggestions?.[0]?.v3_item_id) || '';
+          // Do not map any suggestion by default according to user request
+          initialMappings[i._uid] = '';
           initialStatuses[i._uid] = 'pending';
         });
 
@@ -149,12 +150,12 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
 
     return (
       <div className="flex flex-col h-full gap-4 relative">
-        <Card className="border-l-4 border-l-blue-500 shrink-0">
-          <CardHeader className="py-3 bg-slate-50">
-            <CardTitle className="text-sm font-mono text-muted-foreground">
+        <Card className="border-l-4 border-l-blue-500 shrink-0 w-full overflow-hidden">
+          <CardHeader className="py-3 bg-slate-50 w-full">
+            <CardTitle className="text-sm font-mono text-muted-foreground break-all">
               {selectedItem.v2_item_id}
             </CardTitle>
-            <div className="text-lg font-semibold">{selectedItem.v2_description}</div>
+            <div className="text-lg font-semibold whitespace-normal break-words leading-tight">{selectedItem.v2_description}</div>
           </CardHeader>
           <CardContent className="pt-4 flex flex-col gap-3 text-sm">
             <div className="grid grid-cols-3 gap-4">
@@ -182,8 +183,8 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
               </div>
             )}
             {selectedItem.v2_full_item?.notes && (
-              <div className="bg-yellow-50 p-2 rounded text-xs border border-yellow-200">
-                <span className="font-bold text-yellow-800">Nota:</span> <span className="text-yellow-700">{selectedItem.v2_full_item.notes}</span>
+              <div className="bg-yellow-50 p-2 rounded text-xs border border-yellow-200 w-full overflow-hidden">
+                <span className="font-bold text-yellow-800">Nota:</span> <span className="text-yellow-700 whitespace-normal break-words">{selectedItem.v2_full_item.notes}</span>
               </div>
             )}
           </CardContent>
@@ -191,14 +192,14 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
 
         <Separator className="shrink-0" />
 
-        <div className="flex items-center justify-between shrink-0">
-          <h3 className="font-semibold text-lg">Candidatos V3 (Maestro)</h3>
-          <Badge variant="outline">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between shrink-0 gap-2">
+          <h3 className="font-semibold text-lg break-words w-full">Candidatos V3 (Maestro)</h3>
+          <Badge variant="outline" className="shrink-0">
             {selectedItem.historical_match_used ? "Match Histórico" : "Sugerencia IA"}
           </Badge>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-4 pr-2 pb-8">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden space-y-4 pr-2 pb-8 w-full">
           {isCustom ? (
             <div className="space-y-4 p-4 bg-red-50/50 border border-red-500/20 rounded-md">
               <div className="flex items-center justify-between">
@@ -208,23 +209,23 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
                   setCustomIds(p => ({ ...p, [uid]: '' })); // Clear custom id on cancel
                 }}><XCircle className="h-4 w-4 mr-2" /> Cancelar</Button>
               </div>
-              <p className="text-sm text-muted-foreground">Especifique el código correcto para este elemento. Este ingreso alimentará al sistema RAG para el futuro.</p>
+              <p className="text-sm text-muted-foreground whitespace-normal break-words">Especifique el código correcto para este elemento. Este ingreso alimentará al sistema RAG para el futuro.</p>
               <div className="space-y-2">
                 <Label>Código V3 Correcto</Label>
                 <Input
                   value={customIds[uid] || ''}
                   onChange={(e) => setCustomIds(p => ({ ...p, [uid]: e.target.value }))}
                   placeholder="Ej: W.CON.001"
-                  className="font-mono bg-white"
+                  className="font-mono bg-white w-full"
                 />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2 flex flex-col w-full">
                 <Label>Comentario RAG / Razón</Label>
                 <Textarea
                   value={comments[uid] || ''}
                   onChange={(e) => setComments(p => ({ ...p, [uid]: e.target.value }))}
                   placeholder="Especifique una regla general si este mapeo se aplica a múltiples elementos..."
-                  className="min-h-[100px] bg-white text-sm"
+                  className="min-h-[100px] bg-white text-sm w-full outline-none break-words"
                 />
               </div>
             </div>
@@ -236,6 +237,7 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
                 if (isConfirmed) setStatuses(p => ({ ...p, [uid]: 'pending' }));
               }}
               disabled={isConfirmed}
+              className="w-full flex flex-col gap-3 overflow-x-hidden"
             >
               {(selectedItem.top_5_suggestions || []).map((sug: any) => {
                 const confidence = (sug.score * 100).toFixed(0);
@@ -252,57 +254,59 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
                     )}
                   >
                     <RadioGroupItem value={sug.v3_item_id} id={`${uid}-${sug.v3_item_id}`} className="mt-1" disabled={isConfirmed} />
-                    <div className="flex-1 space-y-2 overflow-hidden w-full">
-                      <div className="flex items-center justify-between">
-                        <p className="text-sm font-mono font-bold text-slate-800">{sug.v3_item_id}</p>
-                        <Badge variant={isHighConfidence ? "default" : "secondary"}>{confidence}% Confianza</Badge>
+                    <div className="flex-1 space-y-3 min-w-0 w-full overflow-hidden">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                        <p className="text-sm font-mono font-bold text-slate-800 break-all">{sug.v3_item_id}</p>
+                        <Badge variant={isHighConfidence ? "default" : "secondary"} className="shrink-0 self-start">{confidence}% Confianza</Badge>
                       </div>
-                      <p className="text-sm font-medium leading-normal">{sug.v3_description}</p>
+                      <p className="text-sm font-medium leading-relaxed whitespace-normal break-words">{sug.v3_description}</p>
 
                       {/* V3 Details Metrics */}
-                      <div className="grid grid-cols-3 gap-2 text-xs bg-white/50 p-2 rounded border border-slate-100">
-                        <div><span className="text-muted-foreground">Unidad:</span> <span className="font-semibold">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
-                        <div><span className="text-muted-foreground">Cant:</span> <span className="font-semibold flex-wrap truncate" title={sug.v3_full_item?.quantity || sug.quantity}>{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
-                        <div><span className="text-muted-foreground">P.Unit:</span> <span className="font-semibold">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/50 p-3 rounded border border-slate-100">
+                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Unidad:</span> <span className="font-semibold break-all">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
+                        <div className="flex flex-col overflow-hidden"><span className="text-muted-foreground mb-0.5">Cantidad:</span> <span className="font-semibold break-words whitespace-normal leading-tight">{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
+                        <div className="flex flex-col overflow-hidden"><span className="text-muted-foreground mb-0.5">Precio Unit.:</span> <span className="font-semibold break-all whitespace-normal leading-tight">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
                       </div>
 
                       {/* Characteristics and Notes */}
                       {sug.v3_full_item?.characteristics && sug.v3_full_item.characteristics.length > 0 && (
-                        <div className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-200">
-                          <span className="font-bold text-slate-700 block mb-1">Características:</span>
-                          <ul className="list-disc pl-4 space-y-0.5">
+                        <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded border border-slate-200 w-full overflow-hidden">
+                          <span className="font-bold text-slate-700 block mb-2">Características:</span>
+                          <ul className="list-disc pl-5 space-y-1">
                             {sug.v3_full_item.characteristics.map((char: string, idx: number) => (
-                              <li key={idx} className="break-words">{char}</li>
+                              <li key={idx} className="break-words whitespace-normal leading-relaxed">{char}</li>
                             ))}
                           </ul>
                         </div>
                       )}
                       {sug.v3_full_item?.notes && (
-                        <div className="text-xs text-yellow-700 bg-yellow-50 p-2 rounded border border-yellow-200">
-                          <span className="font-bold text-yellow-800">Nota:</span> <span className="break-words">{sug.v3_full_item.notes}</span>
+                        <div className="text-xs text-yellow-700 bg-yellow-50 p-3 rounded border border-yellow-200">
+                          <span className="font-bold text-yellow-800 block mb-1">Nota:</span>
+                          <p className="whitespace-normal break-words leading-relaxed">{sug.v3_full_item.notes}</p>
                         </div>
                       )}
 
-                      <div className="text-xs text-muted-foreground bg-blue-50/50 p-2 rounded border border-blue-100">
-                        <span className="font-semibold text-blue-700">Razonamiento IA:</span> <span className="break-words">{sug.reasoning}</span>
+                      <div className="text-xs text-muted-foreground bg-blue-50/50 p-3 rounded border border-blue-100">
+                        <span className="font-semibold text-blue-700 block mb-1">Razonamiento IA:</span>
+                        <p className="whitespace-normal break-words leading-relaxed">{sug.reasoning}</p>
                       </div>
 
                       {(sug.prev_item || sug.next_item) && (
-                        <div className="text-xs text-muted-foreground bg-slate-50 p-2 rounded border border-slate-200 flex flex-col gap-1.5 overflow-hidden">
-                          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                            <CornerDownRight className="h-3 w-3 text-slate-400" />
-                            Contexto Estructural (V2)
+                        <div className="text-xs text-muted-foreground bg-slate-50 p-3 rounded border border-slate-200 flex flex-col gap-2">
+                          <span className="font-semibold text-slate-700 flex items-center gap-2">
+                            <CornerDownRight className="h-4 w-4 text-slate-400 shrink-0" />
+                            Contexto Estructural de Origen (V2)
                           </span>
                           {sug.prev_item && (
-                            <div className="flex items-start gap-2 border-l-2 border-slate-300 pl-2 ml-1 w-full overflow-hidden">
-                              <span className="font-mono text-[10px] bg-slate-200 px-1 py-0.5 rounded text-slate-700 shrink-0">Anterior</span>
-                              <span className="truncate w-full" title={`${sug.prev_item.id}: ${sug.prev_item.description}`}>{sug.prev_item.id}: {sug.prev_item.description}</span>
+                            <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
+                              <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Anterior</span>
+                              <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.prev_item.id}:</span> {sug.prev_item.description}</span>
                             </div>
                           )}
                           {sug.next_item && (
-                            <div className="flex items-start gap-2 border-l-2 border-slate-300 pl-2 ml-1 w-full overflow-hidden">
-                              <span className="font-mono text-[10px] bg-slate-200 px-1 py-0.5 rounded text-slate-700 shrink-0">Siguiente</span>
-                              <span className="truncate w-full" title={`${sug.next_item.id}: ${sug.next_item.description}`}>{sug.next_item.id}: {sug.next_item.description}</span>
+                            <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
+                              <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Siguiente</span>
+                              <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.next_item.id}:</span> {sug.next_item.description}</span>
                             </div>
                           )}
                         </div>

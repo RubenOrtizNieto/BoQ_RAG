@@ -24,7 +24,7 @@ const menuItems = [
     icon: History,
   },
   {
-    href: '/process',
+    href: '/data',
     label: 'Nuevo Proceso',
     icon: FileUp,
   },
