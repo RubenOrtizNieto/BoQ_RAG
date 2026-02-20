@@ -103,15 +103,21 @@ def refine_mapping_with_llm(
     if precedents:
         prec_strs = []
         for p in precedents:
+            # We enforce that the LLM pays close attention to the user_comment
             prec_strs.append(
-                f"- Caso Similar: '{p.v2_source_text[:100]}...' -> Se eligió ID {p.correct_v3_id} ({p.correct_v3_description}). Razón: {p.user_comment}"
+                f"- [Ítem Origen Validado]: '{p.v2_source_text[:120]}...'\n"
+                f"  -> [Mapeo Correcto Confirmado]: ID {p.correct_v3_id} ({p.correct_v3_description}).\n"
+                f"  -> [Comentario / Regla del Usuario]: {p.user_comment}"
             )
         history_block = "\n".join(prec_strs)
         history_context = f"""
-*** MEMORIA HISTÓRICA (CASOS SIMILARES) ***
-Hemos encontrado correcciones humanas pasadas en ítems parecidos:
+*** MEMORIA RAG: PRECEDENTES HISTÓRICOS CONFIRMADOS ***
+El usuario ha corregido manualmente ítems idénticos o estructuralmente muy similares en el pasado.
+Aquí está el historial de correcciones:
+
 {history_block}
-INSTRUCCIÓN: Analiza estos precedentes. Si el ítem actual V2 comparte la misma naturaleza del problema, APLICA LA MISMA LÓGICA DE CORRECCIÓN.
+
+**INSTRUCCIÓN CRÍTICA:** Debes analizar los precedentes anteriores. Si el ítem actual V2 es conceptualmente igual al origen validado, DEBES APLICAR EL MISMO MAPEO AL ID V3 SUGERIDO POR EL USUARIO y seguir estrictamente su "Comentario / Regla". Si hay un precedente directo, asígnale un "score" de más de 0.95 y descarta las inferencias automáticas iniciales.
 """
 
     # Construir contexto de reglas globales
@@ -163,7 +169,7 @@ CANDIDATOS V3 DISPONIBLES (Con contexto de vecindad [Prev/Next] para ubicarlos e
 
 CRITERIOS DE CÁLCULO DE CONFIANZA (Score):
 Para calcular el score (0.0 a 1.0), DEBES evaluar holísticamente:
-1. **PRECEDENTE HISTÓRICO / REGLA**: Si aplica -> Score > 0.95.
+1. **PRECEDENTE HISTÓRICO / REGLA**: Si existe un precedente en la MEMORIA RAG aplicable, este DEBE SER EL SELECCIONADO y el score debe ser > 0.95. Explica en el 'reasoning' que estás aplicando la regla del usuario.
 2. **Coincidencia Semántica y Técnica**: Descripción y Unidad coinciden.
 3. **Contexto Espacial**: Si los vecinos confirman el oficio -> Aumenta confianza (+0.1-0.2). Si contradicen -> Reduce confianza o descarta.
 

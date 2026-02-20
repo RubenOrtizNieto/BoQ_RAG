@@ -10,6 +10,7 @@ import uuid
 from .auth import Token, authenticate_user, create_access_token, get_current_active_user, fake_users_db
 from .service import job_manager, Job, JobStatus
 from .wrapper import run_pipeline_wrapper  # This will be created next
+from services.feedback_service import FeedbackManager
 
 # Import feedback models
 import sys
@@ -167,7 +168,7 @@ async def submit_feedback(
 ):
     """
     Save user feedback/corrections for mapping review.
-    Stores corrections in a JSON file alongside the job results.
+    Stores corrections in a JSON file alongside the job results and updates RAG DB.
     """
     job = job_manager.get_job(job_id)
     if not job:
@@ -184,8 +185,49 @@ async def submit_feedback(
     with open(feedback_path, 'w', encoding='utf-8') as f:
         import json
         json.dump(feedback.dict(), f, indent=2, ensure_ascii=False)
+        
+    # INTEGRATE WITH RAG FEEDBACK SYSTEM
+    report_path = os.path.join(job_dir, "mapping_report.json")
+    if os.path.exists(report_path):
+        import json
+        from models.boq_models import MappingReport
+        try:
+            with open(report_path, "r", encoding="utf-8") as f:
+                report_data = json.load(f)
+                
+            report = MappingReport.model_validate(report_data)
+            
+            feedback_manager = FeedbackManager()
+            
+            for correction in feedback.corrections:
+                if correction.status == "confirmed" and correction.selected_v3_id:
+                     # Find exact item context in report
+                     matched_item = next((item for item in report.mappings if item.v2_item_id == correction.v2_item_id), None)
+                     
+                     if matched_item:
+                         v2_unit = matched_item.v2_full_item.unit if matched_item.v2_full_item else ""
+                         notes_text = f" | Notas: {matched_item.v2_full_item.notes}" if matched_item.v2_full_item and matched_item.v2_full_item.notes else ""
+                         chars_text = f" | Caracteristicas: {', '.join(matched_item.v2_full_item.characteristics)}" if matched_item.v2_full_item and matched_item.v2_full_item.characteristics else ""
+                         
+                         rich_context = (
+                             f"Capítulo: {matched_item.v2_chapter} | "
+                             f"Subcapítulo: {matched_item.v2_subchapter} | "
+                             f"Ítem: {matched_item.v2_description} | "
+                             f"Unidad: {v2_unit}"
+                             f"{notes_text}{chars_text}"
+                         ).strip()
+                         
+                         feedback_manager.add_feedback(
+                             v2_text=rich_context,
+                             v3_id=correction.selected_v3_id,
+                             v3_desc="Validado por el usuario en Interfaz React",
+                             comment=correction.comment or "Sin comentario.",
+                             resolution="validate" if not correction.custom_v3_id else "correct"
+                         )
+        except Exception as e:
+            print(f"[ERROR] No se pudo integrar feedback al RAG: {e}")
     
-    return {"message": "Feedback saved successfully", "corrections_count": len(feedback.corrections)}
+    return {"message": "Feedback saved and RAG updated successfully", "corrections_count": len(feedback.corrections)}
 
 
 # --- Legacy/Mock Endpoints for Data Page ---

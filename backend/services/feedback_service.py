@@ -81,7 +81,8 @@ class FeedbackManager:
 
         for case in self.db.cases:
             case_vec = np.array(case.v2_embedding)
-            score = np.dot(current_vec, case_vec) / (np.linalg.norm(current_vec) * np.linalg.norm(case_vec))
+            denom = (np.linalg.norm(current_vec) * np.linalg.norm(case_vec))
+            score = np.dot(current_vec, case_vec) / denom if denom > 0 else 0
             
             if score >= threshold:
                 scored_cases.append((score, case))

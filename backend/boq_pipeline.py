@@ -242,20 +242,10 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
             k=5
         )
         
-        # D. Inyección de Candidatos Históricos
-        # Inyectamos todos los precedentes encontrados al principio de la lista
-        for prec in reversed(precedents): # Reversed para que el más relevante quede primero
-            exists = any(c['id'] == prec.correct_v3_id for c in candidates)
-            if not exists and prec.correct_v3_id in v3_lookup:
-                target_v3 = v3_lookup[prec.correct_v3_id]
-                candidates.insert(0, {
-                    "id": target_v3['id'],
-                    "desc": target_v3['item_obj'].description,
-                    "unit": target_v3['item_obj'].unit,
-                    "item_obj": target_v3['item_obj'],  # Objeto completo
-                    "score": 0.99,  # Score artificialmente alto por precedente
-                    "source": "History"
-                })
+        # D. Precedentes Históricos
+        # Los precedentes ya se encontraron (arriba) y se pasarán directo al refiner (LLM).
+        # Eliminamos la inyección forzosa de score 0.99 para dejar que el LLM pondere el contexto 
+        # y la regla humana aplicada en el comentario histórico.
         
         # E. Refinamiento con IA (con Reglas Globales y Múltiples Precedentes)
         global_rules = feedback_manager.get_applicable_rules(v2_item['text_for_embedding'])

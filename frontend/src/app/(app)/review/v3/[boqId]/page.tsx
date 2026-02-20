@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useDataMode } from '@/contexts/data-mode-context';
 import { getJobReportConfig, API_BASE_URL } from '@/lib/api';
 import { mockMappingReport } from '@/lib/mock-data';
@@ -19,9 +19,12 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ItemMapping } from '@/types/job';
 
-export default function BoQDetailPage({ params }: { params: { boqId: string } }) {
+export default function BoQDetailPage({ params }: { params: Promise<{ boqId: string }> }) {
   const { toast } = useToast();
   const { isDemo } = useDataMode();
+  const resolvedParams = React.use(params) as { boqId: string };
+  const boqId = resolvedParams.boqId;
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState<any>(null);
@@ -37,7 +40,7 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
     async function loadData() {
       try {
         setLoading(true);
-        let data = isDemo ? JSON.parse(JSON.stringify(mockMappingReport)) : await getJobReportConfig(params.boqId);
+        let data = isDemo ? JSON.parse(JSON.stringify(mockMappingReport)) : await getJobReportConfig(boqId);
 
         // Ensure each mapping has a unique id because identical v2_item_id might appear
         const mappedData = data.mappings.map((m: any, idx: number) => ({
@@ -72,7 +75,7 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
       }
     }
     loadData();
-  }, [params.boqId, isDemo, toast]);
+  }, [boqId, isDemo, toast]);
 
   const selectedItem = useMemo(() => {
     if (!report || !selectedItemUid) return null;
@@ -114,8 +117,8 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
       }
 
       const token = localStorage.getItem('token');
-      await axios.post(`${API_BASE_URL}/feedback/${params.boqId}`, {
-        job_id: params.boqId,
+      await axios.post(`${API_BASE_URL}/feedback/${boqId}`, {
+        job_id: boqId,
         corrections: corrections
       }, {
         headers: token ? { 'Authorization': `Bearer ${token}` } : {}
@@ -336,6 +339,7 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
             </div>
           ) : isCustom ? (
             <Button
+              key="custom-validate"
               size="lg"
               className="w-full"
               onClick={() => {
@@ -350,7 +354,7 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
               <Check className="mr-2 h-5 w-5" /> Validar Manual
             </Button>
           ) : (
-            <Button size="lg" className="w-full" onClick={() => {
+            <Button key="confirm-selection" size="lg" className="w-full" onClick={() => {
               setStatuses(p => ({ ...p, [uid]: 'confirmed' }));
               toast({ title: 'Mapeo Confirmado', description: `Item mapeado a ${mappings[uid]}.` });
             }}>
