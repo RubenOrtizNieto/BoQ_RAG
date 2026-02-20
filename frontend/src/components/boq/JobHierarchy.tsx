@@ -24,8 +24,8 @@ function buildHierarchy(mappings: ItemMapping[]): BoQHierarchyNode[] {
     const root: Record<string, BoQHierarchyNode> = {};
 
     mappings.forEach(mapping => {
-        const chapter = mapping.v2_full_item?.chapter || "Sin Capítulo";
-        const subchapter = mapping.v2_full_item?.subchapter || "General";
+        const chapter = (mapping as any).v2_chapter || (mapping.v2_full_item as any)?.chapter || "Sin Capítulo";
+        const subchapter = (mapping as any).v2_subchapter || (mapping.v2_full_item as any)?.subchapter || "General";
 
         if (!root[chapter]) {
             root[chapter] = {

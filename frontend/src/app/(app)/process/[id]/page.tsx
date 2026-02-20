@@ -9,9 +9,10 @@ import { JobHierarchy } from '@/components/boq/JobHierarchy';
 import { ItemDetailPanel } from '@/components/boq/ItemDetailPanel';
 import { Loader2, ArrowLeft, Download, Save, CheckCircle2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
-import { toast } from '@/components/ui/use-toast';
+import { useToast } from '@/hooks/use-toast';
 
 export default function ProcessPage() {
+    const { toast } = useToast();
     const params = useParams();
     const router = useRouter();
     const jobId = params.id as string;

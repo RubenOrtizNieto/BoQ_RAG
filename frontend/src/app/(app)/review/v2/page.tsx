@@ -61,12 +61,12 @@ export default function ReviewV2Page() {
 
     function processReport(report: MappingReport) {
 
-      const items: MappingItem[] = report.mappings.map((m) => ({
+      const items: MappingItem[] = (report.mappings as any[]).map((m: any) => ({
         ...m,
         selected_v3_id: m.best_match_v3_id,
         status: m.best_match_v3_id ? 'confirmed' : 'pending',
         comment: '',
-        top_5_suggestions: m.top_5_suggestions.map(s => ({
+        top_5_suggestions: (m.top_5_suggestions || []).map((s: any) => ({
           id: s.v3_item_id,
           description: s.v3_description,
           unit: s.v3_full_item?.unit || '',
