@@ -156,22 +156,34 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
             </CardTitle>
             <div className="text-lg font-semibold">{selectedItem.v2_description}</div>
           </CardHeader>
-          <CardContent className="pt-4 grid grid-cols-3 gap-4 text-sm">
-            <div>
-              <span className="text-muted-foreground block text-xs">Unidad</span>
-              <span className="font-medium">{selectedItem.v2_full_item?.unit || "-"}</span>
+          <CardContent className="pt-4 flex flex-col gap-3 text-sm">
+            <div className="grid grid-cols-3 gap-4">
+              <div>
+                <span className="text-muted-foreground block text-xs">Unidad</span>
+                <span className="font-medium">{selectedItem.v2_full_item?.unit || "-"}</span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block text-xs">Cantidad</span>
+                <span className="font-medium">{selectedItem.v2_full_item?.quantity || "-"}</span>
+              </div>
+              <div>
+                <span className="text-muted-foreground block text-xs">Precio Unit.</span>
+                <span className="font-medium">{selectedItem.v2_full_item?.unit_price || "-"}</span>
+              </div>
             </div>
-            <div>
-              <span className="text-muted-foreground block text-xs">Cantidad</span>
-              <span className="font-medium">{selectedItem.v2_full_item?.quantity || "-"}</span>
-            </div>
-            <div>
-              <span className="text-muted-foreground block text-xs">Precio Unit.</span>
-              <span className="font-medium">{selectedItem.v2_full_item?.unit_price || "-"}</span>
-            </div>
+            {selectedItem.v2_full_item?.characteristics && selectedItem.v2_full_item.characteristics.length > 0 && (
+              <div className="bg-slate-50 p-2 rounded text-xs border border-slate-200">
+                <span className="font-bold text-slate-700 block mb-1">Características:</span>
+                <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                  {selectedItem.v2_full_item.characteristics.map((char: string, idx: number) => (
+                    <li key={idx}>{char}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {selectedItem.v2_full_item?.notes && (
-              <div className="col-span-3 mt-2 bg-yellow-50 p-2 rounded text-xs">
-                <span className="font-bold">Nota:</span> {selectedItem.v2_full_item.notes}
+              <div className="bg-yellow-50 p-2 rounded text-xs border border-yellow-200">
+                <span className="font-bold text-yellow-800">Nota:</span> <span className="text-yellow-700">{selectedItem.v2_full_item.notes}</span>
               </div>
             )}
           </CardContent>
@@ -240,23 +252,59 @@ export default function BoQDetailPage({ params }: { params: { boqId: string } })
                     )}
                   >
                     <RadioGroupItem value={sug.v3_item_id} id={`${uid}-${sug.v3_item_id}`} className="mt-1" disabled={isConfirmed} />
-                    <div className="flex-1 space-y-1 overflow-hidden">
+                    <div className="flex-1 space-y-2 overflow-hidden w-full">
                       <div className="flex items-center justify-between">
-                        <p className="text-sm font-mono font-semibold">{sug.v3_item_id}</p>
+                        <p className="text-sm font-mono font-bold text-slate-800">{sug.v3_item_id}</p>
                         <Badge variant={isHighConfidence ? "default" : "secondary"}>{confidence}% Confianza</Badge>
                       </div>
-                      <p className="text-sm leading-normal">{sug.v3_description}</p>
+                      <p className="text-sm font-medium leading-normal">{sug.v3_description}</p>
 
-                      <div className="text-xs text-muted-foreground mt-2 bg-muted p-2 rounded border border-muted-foreground/10">
-                        <span className="font-semibold text-primary">IA:</span> {sug.reasoning}
+                      {/* V3 Details Metrics */}
+                      <div className="grid grid-cols-3 gap-2 text-xs bg-white/50 p-2 rounded border border-slate-100">
+                        <div><span className="text-muted-foreground">Unidad:</span> <span className="font-semibold">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
+                        <div><span className="text-muted-foreground">Cant:</span> <span className="font-semibold flex-wrap truncate" title={sug.v3_full_item?.quantity || sug.quantity}>{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
+                        <div><span className="text-muted-foreground">P.Unit:</span> <span className="font-semibold">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
+                      </div>
+
+                      {/* Characteristics and Notes */}
+                      {sug.v3_full_item?.characteristics && sug.v3_full_item.characteristics.length > 0 && (
+                        <div className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-200">
+                          <span className="font-bold text-slate-700 block mb-1">Características:</span>
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            {sug.v3_full_item.characteristics.map((char: string, idx: number) => (
+                              <li key={idx} className="break-words">{char}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {sug.v3_full_item?.notes && (
+                        <div className="text-xs text-yellow-700 bg-yellow-50 p-2 rounded border border-yellow-200">
+                          <span className="font-bold text-yellow-800">Nota:</span> <span className="break-words">{sug.v3_full_item.notes}</span>
+                        </div>
+                      )}
+
+                      <div className="text-xs text-muted-foreground bg-blue-50/50 p-2 rounded border border-blue-100">
+                        <span className="font-semibold text-blue-700">Razonamiento IA:</span> <span className="break-words">{sug.reasoning}</span>
                       </div>
 
                       {(sug.prev_item || sug.next_item) && (
-                        <div className="text-[10px] text-muted-foreground mt-2 bg-white p-2 rounded border inline-flex items-center gap-2 flex-wrap">
-                          <CornerDownRight className="h-3 w-3 text-primary shrink-0" />
-                          <span className="shrink-0">Contexto V2 →</span>
-                          {sug.prev_item && <span className="font-mono bg-slate-100 px-1 rounded truncate max-w-[120px]" title={sug.prev_item.id}>Prev: {sug.prev_item.id}</span>}
-                          {sug.next_item && <span className="font-mono bg-slate-100 px-1 rounded truncate max-w-[120px]" title={sug.next_item.id}>Next: {sug.next_item.id}</span>}
+                        <div className="text-xs text-muted-foreground bg-slate-50 p-2 rounded border border-slate-200 flex flex-col gap-1.5 overflow-hidden">
+                          <span className="font-semibold text-slate-700 flex items-center gap-1.5">
+                            <CornerDownRight className="h-3 w-3 text-slate-400" />
+                            Contexto Estructural (V2)
+                          </span>
+                          {sug.prev_item && (
+                            <div className="flex items-start gap-2 border-l-2 border-slate-300 pl-2 ml-1 w-full overflow-hidden">
+                              <span className="font-mono text-[10px] bg-slate-200 px-1 py-0.5 rounded text-slate-700 shrink-0">Anterior</span>
+                              <span className="truncate w-full" title={`${sug.prev_item.id}: ${sug.prev_item.description}`}>{sug.prev_item.id}: {sug.prev_item.description}</span>
+                            </div>
+                          )}
+                          {sug.next_item && (
+                            <div className="flex items-start gap-2 border-l-2 border-slate-300 pl-2 ml-1 w-full overflow-hidden">
+                              <span className="font-mono text-[10px] bg-slate-200 px-1 py-0.5 rounded text-slate-700 shrink-0">Siguiente</span>
+                              <span className="truncate w-full" title={`${sug.next_item.id}: ${sug.next_item.description}`}>{sug.next_item.id}: {sug.next_item.description}</span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
