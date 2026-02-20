@@ -102,28 +102,31 @@ function SubchapterNode({ node, selectedItemId, onSelectItem }: {
                 </AccordionTrigger>
                 <AccordionContent>
                     <div className="flex flex-col gap-1 pl-2">
-                        {node.items.map((item) => (
-                            <div
-                                key={item.v2_item_id}
-                                className={cn(
-                                    "p-2 rounded-md cursor-pointer text-xs flex items-start gap-2 transition-colors",
-                                    selectedItemId === item.v2_item_id
-                                        ? "bg-primary/10 border border-primary/20"
-                                        : "hover:bg-muted"
-                                )}
-                                onClick={() => onSelectItem(item)}
-                            >
-                                <StatusIcon mapping={item} />
-                                <div className="flex-1 min-w-0">
-                                    <div className="font-mono text-[10px] text-muted-foreground">
-                                        {item.v2_item_id}
-                                    </div>
-                                    <div className="truncate font-medium">
-                                        {item.v2_description}
+                        {node.items.map((item, idx) => {
+                            const uniqueId = (item as any)._uid || item.v2_item_id || `idx-${idx}`;
+                            return (
+                                <div
+                                    key={uniqueId}
+                                    className={cn(
+                                        "p-2 rounded-md cursor-pointer text-xs flex items-start gap-2 transition-colors",
+                                        selectedItemId === uniqueId
+                                            ? "bg-primary/10 border border-primary/20"
+                                            : "hover:bg-muted"
+                                    )}
+                                    onClick={() => onSelectItem(item)}
+                                >
+                                    <StatusIcon mapping={item} />
+                                    <div className="flex-1 min-w-0">
+                                        <div className="font-mono text-[10px] text-muted-foreground">
+                                            {item.v2_item_id}
+                                        </div>
+                                        <div className="truncate font-medium">
+                                            {item.v2_description}
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </AccordionContent>
             </AccordionItem>
