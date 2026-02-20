@@ -108,7 +108,7 @@ async def get_status(job_id: str, current_user = Depends(get_current_active_user
     return job
 
 @app.get("/result/{job_id}")
-async def get_result(job_id: str, current_user = Depends(get_current_active_user)):
+async def get_result(job_id: str):
     """
     Returns the final generated Excel file. 
     This is now the V3 Filled Template.
@@ -135,7 +135,7 @@ async def get_result(job_id: str, current_user = Depends(get_current_active_user
     )
 
 @app.get("/result/{job_id}/json")
-async def get_result_json(job_id: str, current_user = Depends(get_current_active_user)):
+async def get_result_json(job_id: str):
     job = job_manager.get_job(job_id)
     if not job:
           raise HTTPException(status_code=404, detail="Job not found")

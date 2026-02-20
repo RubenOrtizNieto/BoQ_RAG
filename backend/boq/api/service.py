@@ -36,14 +36,44 @@ class Job(BaseModel):
 
 # --- Service Class ---
 
+import json
+import os
+
+JOBS_FILE = "Data/jobs.json"
+
 class JobManager:
     def __init__(self):
         self.jobs: Dict[str, Job] = {}
+        self._load_jobs()
+
+    def _load_jobs(self):
+        if os.path.exists(JOBS_FILE):
+            try:
+                with open(JOBS_FILE, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                    for job_data in data:
+                        job = Job(**job_data)
+                        self.jobs[job.id] = job
+            except Exception as e:
+                print(f"Error loading jobs: {e}")
+
+    def _save_jobs(self):
+        try:
+            os.makedirs(os.path.dirname(JOBS_FILE), exist_ok=True)
+            with open(JOBS_FILE, 'w', encoding='utf-8') as f:
+                # Convert jobs to dicts
+                data = [job.dict() for job in self.jobs.values()]
+                # JSON dump handles datetime if Pydantic .dict() provides string or if we use default=str
+                # Pydantic v1 .dict() keeps datetime objects usually. We need a default serializer.
+                json.dump(data, f, indent=2, default=str)
+        except Exception as e:
+            print(f"Error saving jobs: {e}")
 
     def create_job(self, technology: str) -> Job:
         job_id = str(uuid.uuid4())
         job = Job(id=job_id, technology=technology)
         self.jobs[job_id] = job
+        self._save_jobs()
         return job
 
     def get_job(self, job_id: str) -> Optional[Job]:
@@ -56,12 +86,14 @@ class JobManager:
             self.jobs[job_id].message = message
             if stage == ProcessingStage.DONE:
                 self.jobs[job_id].status = JobStatus.COMPLETED
+            self._save_jobs()
 
     def fail_job(self, job_id: str, error: str):
         if job_id in self.jobs:
             self.jobs[job_id].status = JobStatus.FAILED
             self.jobs[job_id].error = error
             self.jobs[job_id].message = f"Error: {error}"
+            self._save_jobs()
 
     def list_jobs(self, limit: int = 50, technology: Optional[str] = None) -> List[Job]:
         """

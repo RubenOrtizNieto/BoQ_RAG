@@ -16,13 +16,14 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # Instancia global del feedback
 feedback_manager = FeedbackManager()
 
-def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
+def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2, save_path: str = None) -> BoQ:
     """
     Procesa un PDF en chunks y extrae la información de BoQ usando Azure OpenAI.
     
     Args:
         pdf_path: Ruta al archivo PDF
         chunk_size: Número de páginas por chunk
+        save_path: Ruta completa para guardar el JSON resultante
     
     Returns:
         BoQ completo extraído del PDF
@@ -65,7 +66,12 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2) -> BoQ:
             full_boq = merge_boq_structures(full_boq, partial_boq)
     
     # Guardar el BoQ extraído
-    output_file = os.path.join(OUTPUT_DIR, os.path.basename(pdf_path).replace('.pdf', '.json'))
+    if save_path:
+        output_file = save_path
+    else:
+        output_file = os.path.join(OUTPUT_DIR, os.path.basename(pdf_path).replace('.pdf', '.json'))
+        
+    os.makedirs(os.path.dirname(output_file), exist_ok=True)
     with open(output_file, "w", encoding="utf-8") as f:
         f.write(full_boq.model_dump_json(indent=2))
     
@@ -121,7 +127,7 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     
     return chapter_map
 
-def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
+def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output_dir: str = None):
     """
     Pipeline completo de extracción, mapeo y generación de reporte.
     
@@ -129,6 +135,7 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
         v2_path: Ruta al PDF de la versión Legacy (V2)
         v3_path: Ruta al PDF de la versión Maestra (V3)
         technology: Tecnología del proyecto (PV, WF, SET, HVL) para seleccionar template Excel.
+        output_dir: Directorio para guardar resultados (opcional).
     """
     print("\n" + "="*80)
     print(f"[START] INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ ({technology})")
@@ -136,7 +143,8 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
     
     # 1. Extracción de V2 (Legacy)
     print("\n[1/5] EXTRACCIÓN DE V2 (LEGACY)")
-    boq_v2 = process_pdf_in_chunks(v2_path)
+    v2_json_path = os.path.join(output_dir, "v2_boq.json") if output_dir else None
+    boq_v2 = process_pdf_in_chunks(v2_path, save_path=v2_json_path)
     
     # 2. Extracción de V3 (Maestro/Template)
     print("\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO)")
@@ -263,7 +271,12 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
         mappings=final_mappings
     )
     
-    report_path = os.path.join(OUTPUT_DIR, "final_mapping_report.json")
+    # Determine output directory
+    output_base = output_dir if output_dir else OUTPUT_DIR
+    os.makedirs(output_base, exist_ok=True)
+    
+    # Main.py expects "mapping_report.json" in the job directory
+    report_path = os.path.join(output_base, "mapping_report.json")
     with open(report_path, "w", encoding="utf-8") as f:
         f.write(report.model_dump_json(indent=2))
     
@@ -279,7 +292,7 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV"):
         print(f"[WARN] Plantilla Excel no encontrada en '{v3_excel_template}'. Buscando genérica en Data/Standard/v3_template.xlsx.")
         v3_excel_template = "Data/Standard/v3_template.xlsx"
 
-    filled_output = os.path.join(OUTPUT_DIR, f"v3_filled_boq_{technology}_{uuid.uuid4().hex[:6]}.xlsx")
+    filled_output = os.path.join(output_base, f"v3_filled_boq_{technology}_{uuid.uuid4().hex[:6]}.xlsx")
     
     if os.path.exists(v3_excel_template):
         print(f"\n[6/6] RELLENO DE PLANTILLA V3 ({os.path.basename(v3_excel_template)})")

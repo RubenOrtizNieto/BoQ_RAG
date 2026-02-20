@@ -50,8 +50,11 @@ def run_pipeline_sync(job_id: str, v2_path: str, v3_path: str, technology: str):
         # --- USE THE CENTRAL PIPELINE ---
         job_manager.update_progress(job_id, ProcessingStage.EXTRACTING_TEXT, 30, f"Ejecutando pipeline completo ({technology})...")
         
+        # Determine job directory from v2_path (Data/uploads/{job_id}/file)
+        job_dir = os.path.dirname(v2_path)
+        
         # We need to capture the output path from run_full_pipeline.
-        result_excel_path = execute_pipeline(v2_path, v3_path, technology)
+        result_excel_path = execute_pipeline(v2_path, v3_path, technology, output_dir=job_dir)
         
         if result_excel_path:
             job.result_path = result_excel_path
