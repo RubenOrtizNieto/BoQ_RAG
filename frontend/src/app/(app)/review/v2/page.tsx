@@ -2,7 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import api from '@/lib/api';
+import api, { API_BASE_URL } from '@/lib/api';
 import { useDataMode } from '@/contexts/data-mode-context';
 import { ModeBadge } from '@/components/mode-badge';
 import { mockMappingReport } from '@/lib/mock-data';
@@ -194,7 +194,7 @@ function ReviewV2Page() {
       });
       return;
     }
-    window.open(`http://127.0.0.1:8000/result/${jobId}?traceability=${withTraceability}`, '_blank');
+    window.open(`${API_BASE_URL}/result/${jobId}?traceability=${withTraceability}`, '_blank');
   };
 
   if (loading) {

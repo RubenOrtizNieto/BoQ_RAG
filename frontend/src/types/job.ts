@@ -20,6 +20,8 @@ export interface Job {
     result_path?: string;
     technology: string;
     error?: string;
+    v2_file_name?: string;
+    v3_file_name?: string;
 }
 
 // --- BoQ Data Models (matching backend) ---

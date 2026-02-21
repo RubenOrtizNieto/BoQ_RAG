@@ -7,8 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
-import { Trash2, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Trash2, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, XCircle } from 'lucide-react';
 import api, { API_BASE_URL } from '@/lib/api';
+import { deleteJob } from '@/lib/api';
 import { useDataMode } from '@/contexts/data-mode-context';
 import { ModeBadge } from '@/components/mode-badge';
 import { createMockProgressSimulator } from '@/lib/mock-data';
@@ -80,6 +81,21 @@ export default function ProcessPage() {
             console.error(err);
             setError(err.response?.data?.detail || "Failed to start process.");
             setLoading(false);
+        }
+    };
+
+    const cancelProcess = async () => {
+        if (!jobId) return;
+
+        try {
+            if (!isDemo) {
+                await deleteJob(jobId);
+            }
+            // Reset everything
+            reset();
+        } catch (err: any) {
+            console.error(err);
+            setError("Failed to cancel process.");
         }
     };
 
@@ -206,6 +222,14 @@ export default function ProcessPage() {
                                     <p className="text-xs text-muted-foreground h-4">{status?.message}</p>
                                 </div>
 
+                                {status?.status !== 'completed' && status?.status !== 'failed' && (
+                                    <div className="flex justify-center pt-2">
+                                        <Button variant="outline" size="sm" onClick={cancelProcess} className="text-destructive hover:text-destructive-foreground hover:bg-destructive">
+                                            <XCircle className="h-4 w-4 mr-2" /> Cancelar Proceso
+                                        </Button>
+                                    </div>
+                                )}
+
                                 {status?.status === 'completed' && (
                                     <div className="flex flex-col items-center gap-4 mt-4 animate-in fade-in zoom-in duration-500">
                                         <div className="flex items-center gap-2 text-green-600 font-bold text-lg">
@@ -214,7 +238,7 @@ export default function ProcessPage() {
                                         </div>
                                         <div className="flex gap-4 w-full">
                                             <Button className="flex-1" variant="outline" asChild>
-                                                <a href={`/review/v2?jobId=${jobId}`}>Ir a Revisión</a>
+                                                <a href={`/review/v3/${jobId}`}>Ir a Revisión</a>
                                             </Button>
                                             <Button className="flex-1" variant="default" asChild>
                                                 {/* Direct download link */}

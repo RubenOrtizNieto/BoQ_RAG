@@ -139,7 +139,7 @@ async def get_result(job_id: str, traceability: bool = True):
         clean_files = [f for f in os.listdir(job_dir) if f.startswith("clean_") and f.endswith(".xlsx")]
         if clean_files:
             output_path = os.path.join(job_dir, clean_files[0])
-            filename = f"Limpio_{os.path.basename(job.result_path)}"
+            filename = f"Limpio_{job.v2_file_name or os.path.basename(job.result_path)}"
         else:
             # 2. Asynchronous Event-Loop Unblocking Generation
             report_path = os.path.join(job_dir, "mapping_report.json")
@@ -166,16 +166,36 @@ async def get_result(job_id: str, traceability: bool = True):
                     await asyncio.to_thread(_sync_generate)
                     
                     output_path = clean_output
-                    filename = f"Limpio_{os.path.basename(job.result_path)}"
+                    filename = f"Limpio_{job.v2_file_name or os.path.basename(job.result_path)}"
                 except Exception as e:
                     print(f"[ERROR] Could not generate clean excel: {e}")
                     # Fallback to the default one if generation fails
     
+    # Custom naming for the downloaded result file
+    if traceability and job.v2_file_name:
+        base, _ = os.path.splitext(job.v2_file_name)
+        filename = f"{base}_Tentative_for_reveiw.xlsx"
+
     return FileResponse(
         output_path, 
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=filename
     )
+
+@app.delete("/jobs/{job_id}")
+async def delete_job_endpoint(job_id: str):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    # Clean up files
+    job_dir = os.path.join(UPLOAD_DIR, job_id)
+    if os.path.exists(job_dir):
+        shutil.rmtree(job_dir, ignore_errors=True)
+    
+    # Remove from manager
+    job_manager.delete_job(job_id)
+    return {"message": f"Job {job_id} deleted successfully."}
 
 @app.get("/result/{job_id}/json")
 async def get_result_json(job_id: str):

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Job, ItemMapping, BoQStructure } from '@/types/job';
-import { getJobReportConfig, getJobStatus, confirmBoqMappings } from '@/lib/api';
+import { getJobReportConfig, getJobStatus, confirmBoqMappings, API_BASE_URL } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { JobHierarchy } from '@/components/boq/JobHierarchy';
 import { ItemDetailPanel } from '@/components/boq/ItemDetailPanel';
@@ -110,7 +110,7 @@ export default function ProcessPage() {
 
     const handleDownloadExcel = (withTraceability: boolean = true) => {
         // Direct link to download endpoint
-        window.open(`${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/result/${jobId}?traceability=${withTraceability}`, '_blank');
+        window.open(`${API_BASE_URL}/result/${jobId}?traceability=${withTraceability}`, '_blank');
     };
 
     if (loading) {

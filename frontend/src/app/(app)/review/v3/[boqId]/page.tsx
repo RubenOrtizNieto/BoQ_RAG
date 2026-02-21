@@ -82,6 +82,22 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
     return report.mappings.find((m: any) => m._uid === selectedItemUid);
   }, [report, selectedItemUid]);
 
+  const progressStats = useMemo(() => {
+    if (!report) return { pending: 0, confirmed: 0, custom: 0, total: 0 };
+    const total = report.mappings.length;
+    let confirmed = 0;
+    let custom = 0;
+    let pending = 0;
+
+    Object.values(statuses).forEach(status => {
+      if (status === 'confirmed') confirmed++;
+      else if (status === 'custom') custom++;
+      else pending++;
+    });
+
+    return { pending, confirmed, custom, total };
+  }, [report, statuses]);
+
   const handleSaveProgress = async () => {
     if (!report) return;
     try {
@@ -248,8 +264,11 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
                 const isSelected = mappings[uid] === sug.v3_item_id;
 
                 return (
-                  <Label key={sug.v3_item_id}
-                    htmlFor={`${uid}-${sug.v3_item_id}`}
+                  <div key={sug.v3_item_id}
+                    onClick={() => {
+                      if (isConfirmed) return;
+                      setMappings(p => ({ ...p, [uid]: sug.v3_item_id }));
+                    }}
                     className={cn(
                       "flex items-start space-x-3 space-y-0 rounded-md border p-4 mb-3 transition-colors",
                       isSelected ? "border-primary bg-primary/5 ring-1 ring-primary" : "bg-card hover:bg-accent/50 cursor-pointer",
@@ -315,7 +334,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
                         </div>
                       )}
                     </div>
-                  </Label>
+                  </div>
                 )
               })}
             </RadioGroup>
@@ -367,25 +386,50 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8rem)] gap-4 overflow-hidden">
-      <div className="flex items-center justify-between shrink-0">
-        <div className='flex flex-col'>
-          <h1 className="text-3xl font-bold tracking-tight">Revisión de BoQ: {report.project_title}</h1>
-          <p className="text-muted-foreground">
-            Revise, corrija y confirme los mapeos para cada item del BoQ (V3).
-          </p>
+    <div className="flex flex-col min-h-screen gap-4 p-4 overflow-visible">
+      {/* Header and Progress Bar */}
+      <div className="flex flex-col gap-4 shrink-0 bg-white p-4 rounded-lg shadow-sm border border-slate-100">
+        <div className="flex items-center justify-between">
+          <div className='flex flex-col'>
+            <h1 className="text-3xl font-bold tracking-tight">Revisión de BoQ: {report.project_title}</h1>
+            <p className="text-muted-foreground">
+              Revise, corrija y confirme los mapeos para cada item del BoQ.
+            </p>
+          </div>
+          <div>
+            <Button onClick={handleSaveProgress} disabled={saving}>
+              {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
+              Guardar Progreso
+            </Button>
+          </div>
         </div>
-        <div>
-          <Button onClick={handleSaveProgress} disabled={saving}>
-            {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-            Guardar Progreso
-          </Button>
-        </div>
+
+        {/* Progress Display */}
+        {progressStats.total > 0 && (
+          <div className="space-y-2">
+            <div className="flex justify-between text-sm font-medium">
+              <span>Progreso de Revisión ({progressStats.confirmed + progressStats.custom} / {progressStats.total})</span>
+              <span>{Math.round(((progressStats.confirmed + progressStats.custom) / progressStats.total) * 100)}%</span>
+            </div>
+
+            <div className="w-full h-3 rounded-full flex overflow-hidden bg-slate-100">
+              <div className="h-full bg-green-500 transition-all" style={{ width: `${(progressStats.confirmed / progressStats.total) * 100}%` }} title={`Confirmados: ${progressStats.confirmed}`} />
+              <div className="h-full bg-blue-500 transition-all" style={{ width: `${(progressStats.custom / progressStats.total) * 100}%` }} title={`Manuales: ${progressStats.custom}`} />
+              <div className="h-full bg-slate-300 transition-all" style={{ width: `${(progressStats.pending / progressStats.total) * 100}%` }} title={`Pendientes: ${progressStats.pending}`} />
+            </div>
+
+            <div className="flex gap-4 text-xs text-muted-foreground mt-1">
+              <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-green-500" /> Confirmados</div>
+              <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-blue-500" /> Reglas Manuales</div>
+              <div className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-slate-300" /> Pendientes</div>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-1 gap-4 overflow-hidden">
-        {/* Left: Hierarchy Tree */}
-        <Card className="w-[30%] min-w-[300px] flex flex-col overflow-hidden">
+      <div className="flex flex-1 gap-4 items-start">
+        {/* Left: Hierarchy Tree - Make it sticky */}
+        <Card className="w-[30%] min-w-[300px] flex flex-col overflow-hidden sticky top-4" style={{ height: 'calc(100vh - 2rem)' }}>
           <div className="p-3 border-b bg-slate-50 font-medium text-sm flex justify-between items-center shrink-0">
             <span>Estructura del Presupuesto</span>
             <span className="text-xs text-muted-foreground">{report.mappings.length} ítems</span>
@@ -394,13 +438,14 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
             <JobHierarchy
               mappings={report.mappings}
               selectedItemId={selectedItemUid || undefined}
+              statuses={statuses}
               onSelectItem={(item: any) => setSelectedItemUid(item._uid)}
             />
           </div>
         </Card>
 
-        {/* Right: Item Detail Panel */}
-        <Card className="flex-1 flex flex-col overflow-hidden p-6 bg-white border-2 border-slate-100 shadow-sm relative">
+        {/* Right: Item Detail Panel - Remove overflow hidden to let it stretch naturally */}
+        <Card className="flex-1 flex flex-col p-6 bg-white border-2 border-slate-100 shadow-sm relative">
           {renderDetailPanel()}
         </Card>
       </div>

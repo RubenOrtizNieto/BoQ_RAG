@@ -57,10 +57,11 @@ type VirtualRow =
 interface JobHierarchyProps {
     mappings: ItemMapping[];
     selectedItemId?: string;
+    statuses?: Record<string, 'confirmed' | 'pending' | 'custom'>;
     onSelectItem: (item: ItemMapping) => void;
 }
 
-export function JobHierarchy({ mappings, selectedItemId, onSelectItem }: JobHierarchyProps) {
+export function JobHierarchy({ mappings, selectedItemId, statuses = {}, onSelectItem }: JobHierarchyProps) {
     const chapters = useMemo(() => buildHierarchy(mappings), [mappings]);
 
     const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set(chapters.map(c => c.id)));
@@ -181,7 +182,7 @@ export function JobHierarchy({ mappings, selectedItemId, onSelectItem }: JobHier
                                     )}
                                     onClick={() => onSelectItem(row.data)}
                                 >
-                                    <StatusIcon mapping={row.data} />
+                                    <StatusIcon mapping={row.data} status={statuses[(row.data as any)._uid]} />
                                     <div className="flex-1 min-w-0">
                                         <div className="font-mono text-[10px] text-muted-foreground">
                                             {row.data.v2_item_id}
@@ -200,13 +201,14 @@ export function JobHierarchy({ mappings, selectedItemId, onSelectItem }: JobHier
     );
 }
 
-function StatusIcon({ mapping }: { mapping: ItemMapping }) {
-    if (mapping.historical_match_used) return <CheckCircle className="h-3 w-3 text-green-500 mt-0.5" />;
+function StatusIcon({ mapping, status }: { mapping: ItemMapping, status?: string }) {
+    if (status === 'confirmed') return <CheckCircle className="h-4 w-4 text-green-500 mt-0.5" title="Confirmado" />;
+    if (status === 'custom') return <CheckCircle className="h-4 w-4 text-blue-500 mt-0.5" title="Manual" />;
 
-    // Check confidence of top match
+    // Check confidence of top match for pending state
     const topScore = mapping.top_5_suggestions?.[0]?.score || 0;
 
-    if (topScore > 0.85) return <CheckCircle className="h-3 w-3 text-blue-500 mt-0.5" />;
-    if (topScore > 0.6) return <HelpCircle className="h-3 w-3 text-yellow-500 mt-0.5" />;
-    return <AlertCircle className="h-3 w-3 text-red-500 mt-0.5" />;
+    if (topScore > 0.85) return <HelpCircle className="h-4 w-4 text-slate-300 mt-0.5" title="Pendiente (Alta Confianza)" />;
+    if (topScore > 0.6) return <HelpCircle className="h-4 w-4 text-yellow-500/50 mt-0.5" title="Pendiente (Confianza Media)" />;
+    return <AlertCircle className="h-4 w-4 text-red-500/50 mt-0.5" title="Pendiente (Baja Confianza)" />;
 }

@@ -33,6 +33,8 @@ class Job(BaseModel):
     result_path: Optional[str] = None
     technology: str = "PV"
     error: Optional[str] = None
+    v2_file_name: Optional[str] = None
+    v3_file_name: Optional[str] = None
 
 # --- Service Class ---
 
@@ -69,9 +71,9 @@ class JobManager:
         except Exception as e:
             print(f"Error saving jobs: {e}")
 
-    def create_job(self, technology: str) -> Job:
+    def create_job(self, technology: str, v2_file_name: Optional[str] = None, v3_file_name: Optional[str] = None) -> Job:
         job_id = str(uuid.uuid4())
-        job = Job(id=job_id, technology=technology)
+        job = Job(id=job_id, technology=technology, v2_file_name=v2_file_name, v3_file_name=v3_file_name)
         self.jobs[job_id] = job
         self._save_jobs()
         return job
@@ -93,6 +95,11 @@ class JobManager:
             self.jobs[job_id].status = JobStatus.FAILED
             self.jobs[job_id].error = error
             self.jobs[job_id].message = f"Error: {error}"
+            self._save_jobs()
+
+    def delete_job(self, job_id: str):
+        if job_id in self.jobs:
+            del self.jobs[job_id]
             self._save_jobs()
 
     def list_jobs(self, limit: int = 50, technology: Optional[str] = None) -> List[Job]:

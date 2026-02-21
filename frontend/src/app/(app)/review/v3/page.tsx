@@ -148,8 +148,8 @@ export default function ReviewV3Page() {
                 <TableBody>
                   {jobs.map((job) => (
                     <TableRow key={job.id} onClick={() => job.status === 'completed' ? handleBoqClick(job.id) : null} className={job.status === 'completed' ? "cursor-pointer" : "opacity-70"}>
-                      <TableCell className="font-semibold">
-                        BoQ {job.technology} - {job.id.substring(0, 8)}
+                      <TableCell className="font-semibold" title={job.v2_file_name || job.id}>
+                        {job.technology} - {job.v2_file_name || job.id.substring(0, 8)}
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
