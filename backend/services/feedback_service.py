@@ -3,13 +3,22 @@ import json
 import numpy as np
 from typing import Optional, List
 from models.boq_models import FeedbackDatabase, FeedbackCase, GlobalFeedbackRule, MatchResolution
-from services.vector_engine import get_embedding
+from services.vector_engine import get_embedding, tokenize_for_bm25
+from rank_bm25 import BM25Plus
 
 FEEDBACK_DB_PATH = "boq_extractor_embeddings/outputs/feedback_memory.json"
 
 class FeedbackManager:
     def __init__(self):
         self.db = self._load_db()
+        self._init_bm25_corpus()
+
+    def _init_bm25_corpus(self):
+        if self.db.cases:
+            tokenized = [tokenize_for_bm25(c.v2_source_text) for c in self.db.cases]
+            self.bm25_corpus = BM25Plus(tokenized)
+        else:
+            self.bm25_corpus = None
 
     def _load_db(self) -> FeedbackDatabase:
         if os.path.exists(FEEDBACK_DB_PATH):
@@ -52,6 +61,9 @@ class FeedbackManager:
         )
         self.db.cases.append(new_case)
         self.save_db()
+        # TODO: A gran escala (>10,000 casos), esta sincronización debería moverse 
+        # a BackgroundTasks de FastAPI para no bloquear la respuesta HTTP
+        self._init_bm25_corpus()
 
     def add_global_rule(self, description: str, context_keywords: List[str] = []):
         """Agrega una regla global aprendida."""
@@ -78,14 +90,28 @@ class FeedbackManager:
             
         current_vec = np.array(get_embedding(v2_text))
         scored_cases = []
+        
+        # Calcular BM25 scores normalizados evitando Inflación de Ruido
+        bm25_scores = None
+        if self.bm25_corpus:
+            tokenized_query = tokenize_for_bm25(v2_text)
+            raw_scores = self.bm25_corpus.get_scores(tokenized_query)
+            max_score = np.max(raw_scores)
+            denominator = max(max_score, 10.0)
+            bm25_scores = np.maximum(0, raw_scores) / denominator
+                
+        bm25_weight = 0.3
 
-        for case in self.db.cases:
+        for idx, case in enumerate(self.db.cases):
             case_vec = np.array(case.v2_embedding)
             denom = (np.linalg.norm(current_vec) * np.linalg.norm(case_vec))
-            score = np.dot(current_vec, case_vec) / denom if denom > 0 else 0
+            dense_score = np.dot(current_vec, case_vec) / denom if denom > 0 else 0
             
-            if score >= threshold:
-                scored_cases.append((score, case))
+            norm_bm25 = bm25_scores[idx] if bm25_scores is not None else 0.0
+            hybrid_score = (dense_score * (1.0 - bm25_weight)) + (norm_bm25 * bm25_weight)
+            
+            if hybrid_score >= threshold:
+                scored_cases.append((hybrid_score, case))
 
         # Ordenar por score descendente
         scored_cases.sort(key=lambda x: x[0], reverse=True)

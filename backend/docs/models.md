@@ -90,69 +90,42 @@ class BoQ(BaseModel):
 
 ## Mapping Models
 
-### V3Suggestion
+### MatchSuggestion
 
-A suggested V3 item that could match a V2 item.
-
-```python
-class V3Suggestion(BaseModel):
-    id: str                   # V3 item ID
-    description: str          # V3 description
-    unit: Optional[str]       # V3 unit
-    quantity: Optional[float] # V3 quantity
-    unit_price: Optional[float] # V3 price
-    score: float              # Similarity score (0-1)
-    reasoning: str            # Why this is a good match
-    source: str               # 'LLM' or 'embedding'
-    chapter: Optional[str]    # V3 chapter
-    subchapter: Optional[str] # V3 subchapter
-```
-
-**Score Interpretation:**
-- `0.9-1.0` - Excellent match
-- `0.7-0.9` - Good match
-- `0.5-0.7` - Moderate match
-- `< 0.5` - Poor match
-
----
-
-### MappingItem
-
-Maps a V2 item to V3 suggestions.
+A suggested V3 item that could match a V2 item, enriched with spatial and object context.
 
 ```python
-class MappingItem(BaseModel):
-    v2_item_id: str                    # V2 item ID
-    v2_description: str                # V2 description
-    best_match_v3_id: Optional[str]    # Best V3 match
-    top_5_suggestions: List[V3Suggestion] # Top 5 matches
-    status: str = "pending"            # confirmed/rejected/pending
-    comment: str = ""                  # User comment
+class MatchSuggestion(BaseModel):
+    v3_item_id: str                   # V3 item ID
+    v3_description: str          # V3 description
+    v3_full_item: Optional[BoQItem] # Full V3 item object for detailed context
+    v3_chapter: Optional[str]    # V3 chapter
+    v3_subchapter: Optional[str] # V3 subchapter
+    score: float                # Similarity score (0-1)
+    reasoning: str               # Why this is a good match (LLM reasoning)
+    source: str = "LLM"          # 'LLM', 'Vector' or 'History'
+    
+    # Neighborhood Context (Spatial RAG)
+    prev_item: Optional[NeighborContext]
+    next_item: Optional[NeighborContext]
 ```
 
-**Status Values:**
-- `pending` - Not reviewed
-- `confirmed` - User approved
-- `rejected` - User rejected all suggestions
+### ItemMapping
 
-**Example:**
-```json
-{
-  "v2_item_id": "CIVIL.EXCAVATION.01",
-  "v2_description": "Bulk excavation",
-  "best_match_v3_id": "EXC-CIV-010",
-  "top_5_suggestions": [
-    {
-      "id": "EXC-CIV-010",
-      "description": "Excavation in soft soil",
-      "score": 0.95,
-      "reasoning": "Exact match",
-      "source": "LLM"
-    }
-  ],
-  "status": "pending",
-  "comment": ""
-}
+Maps a V2 item to V3 suggestions and stores the refinement reasoning.
+
+```python
+class ItemMapping(BaseModel):
+    v2_item_id: str                      # V2 item ID
+    v2_description: str                  # V2 description
+    v2_full_item: Optional[BoQItem]      # Full V2 item object
+    v2_chapter: Optional[str]            # V2 chapter
+    v2_subchapter: Optional[str]         # V2 subchapter
+    best_match_v3_id: Optional[str]      # Top recommendation
+    historical_match_used: bool = False  # True if found in RAG memory
+    global_rule_used: bool = False       # True if a global rule was applied
+    top_5_suggestions: List[MatchSuggestion]
+    thought_trace: Optional[str]         # LLM Chain-of-Thought reasoning
 ```
 
 ---

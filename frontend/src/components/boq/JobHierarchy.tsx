@@ -1,15 +1,10 @@
 'use client';
 
-import {
-    Accordion,
-    AccordionContent,
-    AccordionItem,
-    AccordionTrigger
-} from '@/components/ui/accordion';
-import { Badge } from '@/components/ui/badge';
+import React, { useState, useMemo, useRef } from 'react';
 import { ItemMapping } from '@/types/job';
-import { CheckCircle, AlertCircle, HelpCircle } from 'lucide-react';
+import { CheckCircle, AlertCircle, HelpCircle, ChevronRight, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useVirtualizer } from '@tanstack/react-virtual';
 
 // Helper to group mappings by Chapter -> Subchapter
 interface BoQHierarchyNode {
@@ -53,6 +48,12 @@ function buildHierarchy(mappings: ItemMapping[]): BoQHierarchyNode[] {
     return Object.values(root);
 }
 
+// Flattened row type for the virtualizer
+type VirtualRow =
+    | { type: 'chapter', id: string, data: BoQHierarchyNode }
+    | { type: 'subchapter', id: string, data: BoQHierarchyNode, chapterId: string }
+    | { type: 'item', id: string, data: ItemMapping, subchapterId: string, chapterId: string };
+
 interface JobHierarchyProps {
     mappings: ItemMapping[];
     selectedItemId?: string;
@@ -60,77 +61,142 @@ interface JobHierarchyProps {
 }
 
 export function JobHierarchy({ mappings, selectedItemId, onSelectItem }: JobHierarchyProps) {
-    const chapters = buildHierarchy(mappings);
+    const chapters = useMemo(() => buildHierarchy(mappings), [mappings]);
+
+    const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set(chapters.map(c => c.id)));
+    const [expandedSubchapters, setExpandedSubchapters] = useState<Set<string>>(new Set());
+
+    const toggleChapter = (id: string) => {
+        setExpandedChapters(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const toggleSubchapter = (id: string) => {
+        setExpandedSubchapters(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const flatRows = useMemo<VirtualRow[]>(() => {
+        const rows: VirtualRow[] = [];
+        for (const chap of chapters) {
+            rows.push({ type: 'chapter', id: chap.id, data: chap });
+            if (expandedChapters.has(chap.id)) {
+                for (const sub of Object.values(chap.children)) {
+                    rows.push({ type: 'subchapter', id: sub.id, data: sub, chapterId: chap.id });
+                    if (expandedSubchapters.has(sub.id)) {
+                        for (const item of sub.items) {
+                            const itemId = (item as any)._uid || item.v2_item_id;
+                            rows.push({ type: 'item', id: itemId, data: item, subchapterId: sub.id, chapterId: chap.id });
+                        }
+                    }
+                }
+            }
+        }
+        return rows;
+    }, [chapters, expandedChapters, expandedSubchapters]);
+
+    // DOM ref for the scrollable container
+    const parentRef = useRef<HTMLDivElement>(null);
+
+    // Virtualizer instance
+    const rowVirtualizer = useVirtualizer({
+        count: flatRows.length,
+        getScrollElement: () => parentRef.current,
+        estimateSize: (index) => {
+            const row = flatRows[index];
+            if (row.type === 'chapter') return 40;
+            if (row.type === 'subchapter') return 36;
+            return 56; // item approx height
+        },
+        overscan: 10,
+    });
 
     return (
-        <div className="w-full h-full overflow-y-auto pr-2">
-            <Accordion type="multiple" className="w-full">
-                {chapters.map((chapter) => (
-                    <AccordionItem key={chapter.id} value={chapter.id}>
-                        <AccordionTrigger className="hover:no-underline py-2">
-                            <span className="font-semibold text-sm truncate">{chapter.title}</span>
-                        </AccordionTrigger>
-                        <AccordionContent>
-                            <div className="pl-4 border-l ml-2 space-y-1">
-                                {Object.values(chapter.children).map((subchapter) => (
-                                    <SubchapterNode
-                                        key={subchapter.id}
-                                        node={subchapter}
-                                        selectedItemId={selectedItemId}
-                                        onSelectItem={onSelectItem}
-                                    />
-                                ))}
-                            </div>
-                        </AccordionContent>
-                    </AccordionItem>
-                ))}
-            </Accordion>
-        </div>
-    );
-}
+        <div ref={parentRef} className="w-full h-full overflow-auto pr-2">
+            <div
+                style={{
+                    height: `${rowVirtualizer.getTotalSize()}px`,
+                    width: '100%',
+                    position: 'relative',
+                }}
+            >
+                {rowVirtualizer.getVirtualItems().map((virtualItem) => {
+                    const row = flatRows[virtualItem.index];
 
-function SubchapterNode({ node, selectedItemId, onSelectItem }: {
-    node: BoQHierarchyNode,
-    selectedItemId?: string,
-    onSelectItem: (item: ItemMapping) => void
-}) {
-    return (
-        <Accordion type="single" collapsible className="w-full border-none">
-            <AccordionItem value={node.id} className="border-none">
-                <AccordionTrigger className="py-1 hover:no-underline">
-                    <span className="text-xs font-medium text-muted-foreground">{node.title}</span>
-                </AccordionTrigger>
-                <AccordionContent>
-                    <div className="flex flex-col gap-1 pl-2">
-                        {node.items.map((item, idx) => {
-                            const uniqueId = (item as any)._uid || item.v2_item_id || `idx-${idx}`;
-                            return (
+                    return (
+                        <div
+                            key={virtualItem.key}
+                            style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                width: '100%',
+                                minHeight: `${virtualItem.size}px`,
+                                transform: `translateY(${virtualItem.start}px)`,
+                            }}
+                        >
+                            {row.type === 'chapter' && (
                                 <div
-                                    key={uniqueId}
+                                    className="flex items-center p-2 font-semibold text-sm border-b cursor-pointer hover:bg-slate-50 transition-colors"
+                                    onClick={() => toggleChapter(row.id)}
+                                >
+                                    {expandedChapters.has(row.id) ? (
+                                        <ChevronDown className="h-4 w-4 mr-2 text-muted-foreground" />
+                                    ) : (
+                                        <ChevronRight className="h-4 w-4 mr-2 text-muted-foreground" />
+                                    )}
+                                    <span className="truncate">{row.data.title}</span>
+                                </div>
+                            )}
+
+                            {row.type === 'subchapter' && (
+                                <div
+                                    className="flex items-center py-1.5 px-2 pl-6 text-xs font-medium text-muted-foreground cursor-pointer hover:bg-slate-50 transition-colors"
+                                    onClick={() => toggleSubchapter(row.id)}
+                                >
+                                    {expandedSubchapters.has(row.id) ? (
+                                        <ChevronDown className="h-4 w-4 mr-2" />
+                                    ) : (
+                                        <ChevronRight className="h-4 w-4 mr-2" />
+                                    )}
+                                    <span className="truncate">{row.data.title}</span>
+                                </div>
+                            )}
+
+                            {row.type === 'item' && (
+                                <div
                                     className={cn(
-                                        "p-2 rounded-md cursor-pointer text-xs flex items-start gap-2 transition-colors",
-                                        selectedItemId === uniqueId
+                                        "ml-10 p-2 mr-2 mb-1 rounded-md cursor-pointer text-xs flex items-start gap-2 transition-colors",
+                                        selectedItemId === row.id
                                             ? "bg-primary/10 border border-primary/20"
                                             : "hover:bg-muted"
                                     )}
-                                    onClick={() => onSelectItem(item)}
+                                    onClick={() => onSelectItem(row.data)}
                                 >
-                                    <StatusIcon mapping={item} />
+                                    <StatusIcon mapping={row.data} />
                                     <div className="flex-1 min-w-0">
                                         <div className="font-mono text-[10px] text-muted-foreground">
-                                            {item.v2_item_id}
+                                            {row.data.v2_item_id}
                                         </div>
                                         <div className="truncate font-medium">
-                                            {item.v2_description}
+                                            {row.data.v2_description}
                                         </div>
                                     </div>
                                 </div>
-                            );
-                        })}
-                    </div>
-                </AccordionContent>
-            </AccordionItem>
-        </Accordion>
+                            )}
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
     );
 }
 

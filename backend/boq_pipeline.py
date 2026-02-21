@@ -6,9 +6,10 @@ import numpy as np
 import pdfplumber
 from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm
 from services.boq_utils import merge_boq_structures, flatten_boq_items
-from services.vector_engine import get_embedding, get_embeddings_batch, find_top_k_candidates_hierarchical
+from services.vector_engine import get_embedding, get_embeddings_batch, find_top_k_candidates_hierarchical, tokenize_for_bm25
 from services.feedback_service import FeedbackManager
 from models.boq_models import BoQ, MappingReport
+from rank_bm25 import BM25Plus
 
 OUTPUT_DIR = "boq_extractor_embeddings/outputs/extractions"
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -210,6 +211,10 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     
     for idx, item in enumerate(v3_flat):
         item['embedding'] = v3_embs[idx]
+        
+    print("   Generando corpus BM25 para V3...")
+    tokenized_v3_corpus = [tokenize_for_bm25(text) for text in v3_texts]
+    v3_bm25_corpus = BM25Plus(tokenized_v3_corpus)
     
     # 5. Mapeo con Memoria RAG
     print("\n[5/5] MAPEO INTELIGENTE CON FEEDBACK RAG")
@@ -233,12 +238,15 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         if precedents:
             print(f"   [INFO] {len(precedents)} precedentes encontrados para {v2_item['id']}")
         
-        # C. Búsqueda Vectorial Estándar
+        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido
         candidates = find_top_k_candidates_hierarchical(
-            v2_vec,
-            v2_item['chapter_desc'],
-            v3_flat,
-            chapter_mapping,
+            query_text=v2_item['text_for_embedding'],
+            query_vec=v2_vec,
+            query_chapter=v2_item['chapter_desc'],
+            v3_items=v3_flat,
+            chapter_mapping=chapter_mapping,
+            v3_bm25_corpus=v3_bm25_corpus,
+            bm25_weight=0.3,
             k=5
         )
         

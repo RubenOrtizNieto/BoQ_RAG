@@ -31,11 +31,16 @@ Eres un experto Quantity Surveyor. Extrae los datos de este fragmento de presupu
 
 {prompt_examples}
 
-REGLAS IMPORTANTES:
-- Respeta la estructura jerárquica: Capítulos -> Subcapítulos -> Ítems
-- NO inventes datos que no estén en el texto
-- Extrae TODAS las notas y características mencionadas
-- Si un campo no está disponible, usa valores por defecto razonables
+REGLAS IMPORTANTES (ALINEACIÓN V2 -> V3):
+- Respeta la jerarquía dimensional: Capítulos -> Subcapítulos -> Ítems.
+- **Normalización de Unidades**: ESTRICTAMENTE convierte las unidades a los estándares del catálogo V3:
+  * "ud", "und", "unidad", "pieza", "pza" -> Convertir a "Each"
+  * "ml", "metro lineal", "m." -> Convertir a "m"
+  * "pa" -> Convertir a "Sum"
+  * Dimensiones puras: "m2", "m3", "kg", "t", "h" (Mantener idénticas)
+- **Fusión Bidimensional**: Si el ítem V2 tiene una dimensión crítica (ej. 15mm, 1x4mm, 3/4"), DEBES INCLUIRLA EN LA `description`. No la aisles solo en `characteristics`.
+- NO inventes datos que no estén en el texto original.
+- Extrae todas las Características adicionales (Tensiones, Materiales, Certificaciones) en la lista `characteristics`.
 
 ESQUEMA JSON ESPERADO:
 {json.dumps(BoQ.model_json_schema(), indent=2)}
@@ -70,7 +75,9 @@ def compress_candidate_info(c: dict) -> str:
     if len(desc) > 80:
         desc = desc[:40] + "..." + desc[-35:]
     
-    score_str = f"{{S:{c['score']:.2f}}}"
+    sem_score = c.get('components', {}).get('dense_sim', c['score'])
+    lex_score = c.get('components', {}).get('norm_bm25', 0.0)
+    score_str = f"{{Total:{c['score']:.2f}|Sem:{sem_score:.2f}|Lex:{lex_score:.2f}}}"
     prev_str = f" <Prev:{c['prev_item']['id']}>" if c.get('prev_item') else ""
     next_str = f" <Next:{c['next_item']['id']}>" if c.get('next_item') else ""
     
@@ -151,8 +158,9 @@ Eres un auditor técnico senior especializado en Bills of Quantities. Tu tarea e
 ESTRATEGIA DE RAZONAMIENTO (Chain-of-Thought):
 1. **ANALIZA V2**: Entiende qué es el ítem, su unidad y sus características.
 2. **ANALIZA EL CONTEXTO ESPACIAL**: Mira los ítems "Prev" y "Next". ¿Son del mismo oficio (ej. eléctrico) o diferente (ej. fontanería)? Esto es CRÍTICO para desambiguar descripciones genéricas como "Zanja" o "Tubería".
-3. **REVISA REGLAS Y PRECEDENTES**: Si hay una Regla Global o un Precedente Histórico que aplique, TIENEN PRIORIDAD TOTAL.
-4. **DECIDE**: Elige el candidato que mejor encaje técnica y contextualmente.
+3. **PUNTAJE LÉXICO VS SEMÁNTICO**: Revisa el desglose de "Lex: X" vs "Sem: Y" en los candidatos. Si el puntaje "Lex" es sorprendentemente alto en comparación con otros, significa que hay coincidencia exacta de números y palabras técnicas (ej. "1x4mm" vs "1x6mm"). Utiliza esto para desambiguar unidades numéricas donde la semántica pura suele equivocarse.
+4. **REVISA REGLAS Y PRECEDENTES**: Si hay una Regla Global o un Precedente Histórico que aplique, TIENEN PRIORIDAD TOTAL.
+5. **DECIDE**: Elige el candidato que mejor encaje técnica y contextualmente.
 
 {mapping_examples}
 

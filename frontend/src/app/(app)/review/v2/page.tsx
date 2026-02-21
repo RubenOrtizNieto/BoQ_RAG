@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '@/lib/api';
 import { useDataMode } from '@/contexts/data-mode-context';
@@ -13,10 +13,28 @@ import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ChevronLeft, ChevronRight, Save, Download, Loader2, CheckCircle2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
-export default function ReviewV2Page() {
+export default function Page() {
+  return (
+    <Suspense fallback={
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Loader2 className="h-12 w-12 animate-spin mx-auto text-primary" />
+      </div>
+    }>
+      <ReviewV2Page />
+    </Suspense>
+  );
+}
+
+function ReviewV2Page() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { toast } = useToast();
@@ -168,7 +186,7 @@ export default function ReviewV2Page() {
     }
   };
 
-  const handleDownload = () => {
+  const handleDownload = (withTraceability: boolean = true) => {
     if (isDemo) {
       toast({
         title: 'Demo Mode',
@@ -176,7 +194,7 @@ export default function ReviewV2Page() {
       });
       return;
     }
-    window.open(`http://127.0.0.1:8000/result/${jobId}`, '_blank');
+    window.open(`http://127.0.0.1:8000/result/${jobId}?traceability=${withTraceability}`, '_blank');
   };
 
   if (loading) {
@@ -234,10 +252,21 @@ export default function ReviewV2Page() {
           <p className="text-muted-foreground">Job ID: {jobId}</p>
         </div>
         <div className="flex gap-2">
-          <Button onClick={handleDownload} variant="outline">
-            <Download className="h-4 w-4 mr-2" />
-            Descargar Excel
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline">
+                <Download className="mr-2 h-4 w-4" /> Descargar Excel
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => handleDownload(true)}>
+                Con Trazabilidad (IA)
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleDownload(false)}>
+                Exportación Limpia
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button onClick={handleSave} disabled={saving}>
             {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
             Guardar Progreso

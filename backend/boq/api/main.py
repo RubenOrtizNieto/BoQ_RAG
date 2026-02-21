@@ -109,11 +109,12 @@ async def get_status(job_id: str, current_user = Depends(get_current_active_user
     return job
 
 @app.get("/result/{job_id}")
-async def get_result(job_id: str):
+async def get_result(job_id: str, traceability: bool = True):
     """
     Returns the final generated Excel file. 
-    This is now the V3 Filled Template.
+    If traceability=false, dynamically regenerates a clean spreadsheet without AI notes.
     """
+    import asyncio
     job = job_manager.get_job(job_id)
     if not job:
           raise HTTPException(status_code=404, detail="Job not found")
@@ -128,9 +129,50 @@ async def get_result(job_id: str):
     if not os.path.exists(job.result_path):
          raise HTTPException(status_code=500, detail=f"Result file missing on server: {job.result_path}")
     
+    # Dynamic generation for clean template
+    job_dir = os.path.dirname(job.result_path)
+    output_path = job.result_path
     filename = os.path.basename(job.result_path)
+
+    if not traceability:
+        # 1. Caching Strategy: Serve immediately if already generated
+        clean_files = [f for f in os.listdir(job_dir) if f.startswith("clean_") and f.endswith(".xlsx")]
+        if clean_files:
+            output_path = os.path.join(job_dir, clean_files[0])
+            filename = f"Limpio_{os.path.basename(job.result_path)}"
+        else:
+            # 2. Asynchronous Event-Loop Unblocking Generation
+            report_path = os.path.join(job_dir, "mapping_report.json")
+            v3_files = [f for f in os.listdir(job_dir) if f.startswith("v3_") and f.endswith(".xlsx") and "filled" not in f]
+            v3_template = os.path.join(job_dir, v3_files[0]) if v3_files else "Data/Standard/v3_template.xlsx"
+            
+            if os.path.exists(report_path) and os.path.exists(v3_template):
+                try:
+                    clean_output = os.path.join(job_dir, f"clean_{uuid.uuid4().hex[:6]}.xlsx")
+                    
+                    def _sync_generate():
+                        import json
+                        from models.boq_models import MappingReport
+                        from services.template_filler import TemplateFiller
+                        
+                        with open(report_path, "r", encoding="utf-8") as f:
+                            report = MappingReport.model_validate(json.load(f))
+                        
+                        filler = TemplateFiller(v3_template)
+                        filler.load_template()
+                        filler.fill_and_save(report.mappings, clean_output, include_traceability=False)
+
+                    # Execute CPU-intensive task in a separate thread
+                    await asyncio.to_thread(_sync_generate)
+                    
+                    output_path = clean_output
+                    filename = f"Limpio_{os.path.basename(job.result_path)}"
+                except Exception as e:
+                    print(f"[ERROR] Could not generate clean excel: {e}")
+                    # Fallback to the default one if generation fails
+    
     return FileResponse(
-        job.result_path, 
+        output_path, 
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=filename
     )

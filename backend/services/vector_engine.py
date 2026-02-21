@@ -1,7 +1,9 @@
 import numpy as np
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 import os
 import diskcache
+import re
+from rank_bm25 import BM25Plus
 from openai import AzureOpenAI
 from config.settings import (
     AZURE_OPENAI_ENDPOINT_EMBEDDING,
@@ -104,6 +106,24 @@ def get_embeddings_batch(texts: List[str], batch_size: int = DEFAULT_BATCH_SIZE)
                      
     return results
 
+def tokenize_for_bm25(text: str) -> List[str]:
+    """
+    Tokeniza texto para BM25: a minúsculas, mantiene alfanuméricos y estructurados (ej. 1x4mm, 1/2").
+    Maneja unidades imperiales explícitamente y limpia meta-etiquetas de estructura.
+    """
+    if not text:
+        return []
+        
+    # Eliminar Stopwords Estructurales inyectadas por boq_utils
+    text = re.sub(r'\b(capítulo|subcapítulo|ítem|unidad|notas|caracteristicas)\b', ' ', text, flags=re.IGNORECASE)
+    
+    text = text.lower()
+    # Normalizar pulgadas y pies para que no rompan el particionado de palabras
+    text = text.replace('"', ' pulgada ').replace("''", ' pulgada ').replace("'", ' pie ')
+    # Encuentra palabras, números y combinaciones comunes (letras, números, puntos, comas, guiones, barras)
+    tokens = re.findall(r'\b\w+(?:[.,\-xX/]\w+)*\b', text)
+    return tokens
+
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     """
     Calcula la similitud coseno entre dos vectores.
@@ -120,21 +140,27 @@ def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     return np.dot(v1, v2) / (norm1 * norm2)
 
 def find_top_k_candidates_hierarchical(
+    query_text: str,
     query_vec: List[float],
     query_chapter: str,
     v3_items: List[Dict],
     chapter_mapping: Dict[str, str],
+    v3_bm25_corpus: Optional[BM25Plus] = None,
+    bm25_weight: float = 0.3,
     k: int = 5
 ) -> List[Dict]:
     """
-    Encuentra los top K candidatos considerando la jerarquía de capítulos.
+    Encuentra los top K candidatos considerando la jerarquía de capítulos y búsqueda híbrida.
     Incluye contexto espacial (ítems vecinos).
     
     Args:
-        query_vec: Vector de embedding del ítem V2
+        query_text: Texto original del ítem V2 para búsqueda léxica
+        query_vec: Vector de embedding del ítem V2 para búsqueda semántica
         query_chapter: Descripción del capítulo del ítem V2
         v3_items: Lista de ítems V3 con sus embeddings, EN ORDEN DE APARICIÓN
         chapter_mapping: Mapeo de capítulos V2 -> V3
+        v3_bm25_corpus: Corpus pre-indexado BM25 de V3
+        bm25_weight: Peso del score léxico (BM25) sobre el score semántico
         k: Número de candidatos a retornar
     
     Returns:
@@ -143,12 +169,31 @@ def find_top_k_candidates_hierarchical(
     candidates = []
     mapped_chapter = chapter_mapping.get(query_chapter, "")
     
+    # Pre-calcular scores BM25 y normalizar
+    bm25_scores = None
+    if v3_bm25_corpus and v3_items:
+        tokenized_query = tokenize_for_bm25(query_text)
+        raw_scores = v3_bm25_corpus.get_scores(tokenized_query)
+        
+        # Evitar "Inflación de Ruido": 
+        # Si el max score es muy bajo (ej. coincidencias casuales de "de", "en"), 
+        # caparlo a un mínimo de 10.0 hace que el score normalizado caiga a casi 0.
+        max_score = np.max(raw_scores)
+        denominator = max(max_score, 10.0)
+        bm25_scores = np.maximum(0, raw_scores) / denominator
+    
     # Crear lookup por índice para rapidez
     # Asumimos que v3_items está ordenado secuencialmente
     
     for idx, item in enumerate(v3_items):
-        # Calcular similitud vectorial
+        # Calcular similitud vectorial (Dense)
         similarity = cosine_similarity(query_vec, item['embedding'])
+        
+        # Obtener score BM25 normalizado (Sparse)
+        norm_bm25 = bm25_scores[idx] if bm25_scores is not None else 0.0
+        
+        # Combinar Dense y Sparse (Hybrid Base Score)
+        combined_base_sim = (similarity * (1.0 - bm25_weight)) + (norm_bm25 * bm25_weight)
         
         # Bonus si coincide el capítulo
         chapter_bonus = 0.15 if item['chapter_desc'] == mapped_chapter else 0.0
@@ -166,7 +211,7 @@ def find_top_k_candidates_hierarchical(
                 avg_neighbor_sim = sum(neighbor_sims) / len(neighbor_sims)
                 spatial_score = avg_neighbor_sim * SPATIAL_CONTEXT_WEIGHT
 
-        final_score = similarity + chapter_bonus + spatial_score
+        final_score = combined_base_sim + chapter_bonus + spatial_score
         
         # Obtener vecinos (si existen)
         prev_ctx = None
@@ -197,7 +242,9 @@ def find_top_k_candidates_hierarchical(
             "item_obj": item['item_obj'],  # Objeto completo para contexto detallado
             "score": final_score,
             "components": {
-                "base_sim": similarity,
+                "base_sim": combined_base_sim,
+                "dense_sim": similarity,
+                "norm_bm25": norm_bm25,
                 "chapter_bonus": chapter_bonus,
                 "spatial_boost": spatial_score
             },

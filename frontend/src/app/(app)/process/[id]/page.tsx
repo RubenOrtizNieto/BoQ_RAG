@@ -10,6 +10,12 @@ import { ItemDetailPanel } from '@/components/boq/ItemDetailPanel';
 import { Loader2, ArrowLeft, Download, Save, CheckCircle2 } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 export default function ProcessPage() {
     const { toast } = useToast();
@@ -102,9 +108,9 @@ export default function ProcessPage() {
         }
     };
 
-    const handleDownloadExcel = () => {
+    const handleDownloadExcel = (withTraceability: boolean = true) => {
         // Direct link to download endpoint
-        window.open(`${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/result/${jobId}`, '_blank');
+        window.open(`${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/result/${jobId}?traceability=${withTraceability}`, '_blank');
     };
 
     if (loading) {
@@ -151,9 +157,21 @@ export default function ProcessPage() {
                             <Save className="mr-2 h-4 w-4" /> Guardar ({Object.keys(unsavedChanges).length})
                         </Button>
                     )}
-                    <Button variant="outline" onClick={handleDownloadExcel}>
-                        <Download className="mr-2 h-4 w-4" /> Descargar Excel
-                    </Button>
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="outline">
+                                <Download className="mr-2 h-4 w-4" /> Descargar Excel
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            <DropdownMenuItem onClick={() => handleDownloadExcel(true)}>
+                                Con Trazabilidad (IA)
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleDownloadExcel(false)}>
+                                Exportación Limpia
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </header>
 

@@ -2,136 +2,207 @@ import openpyxl
 from openpyxl.styles import Font, Alignment, PatternFill
 from typing import List, Dict, Optional
 import os
+import io
+import msoffcrypto
+import msoffcrypto
 from collections import defaultdict
+from dataclasses import dataclass, field
 from models.boq_models import ItemMapping
+
+@dataclass
+class AggregationData:
+    qty: float = 0.0
+    price: float = 0.0
+    price_count: int = 0
+    sources: List[str] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)
+    characteristics: List[str] = field(default_factory=list)
+
+# Monkey-patch openpyxl Color validation to bypass VelvetSweatshop corrupt colors
+try:
+    from openpyxl.styles.colors import Color
+    original_init = Color.__init__
+    def patched_init(self, *args, **kwargs):
+        try:
+            original_init(self, *args, **kwargs)
+        except ValueError:
+            original_init(self, rgb="00FFFFFF")
+    Color.__init__ = patched_init
+except Exception:
+    pass
 
 class TemplateFiller:
     def __init__(self, template_path: str):
         self.template_path = template_path
         self.wb = None
-        self.sheet = None
-        self.id_map = {}  # Map V3 Item ID -> Row Index
+        # id_map stores: clean_id -> {"sheet": sheet_name, "row": r, "cols": dict_of_col_indexes}
+        self.id_map: Dict[str, Dict] = {}
 
     def load_template(self):
-        """Loads the Excel template and indexes rows by Item ID."""
+        """Loads the Excel template, decrypts if necessary, and indexes rows across all sheets."""
         if not os.path.exists(self.template_path):
             raise FileNotFoundError(f"Template not found at: {self.template_path}")
+            
+        print(f"   [INFO] Loading template (with OLE2 decryption if needed): {self.template_path}")
+        decrypted_stream = io.BytesIO()
+        try:
+            with open(self.template_path, "rb") as f:
+                office_file = msoffcrypto.OfficeFile(f)
+                if office_file.is_encrypted():
+                    office_file.load_key(password="VelvetSweatshop")
+                    office_file.decrypt(decrypted_stream)
+                else:
+                    decrypted_stream.write(f.read())
+        except Exception as e:
+            print(f"   [WARN] msoffcrypto failed ({e}), attempting raw load...")
+            with open(self.template_path, "rb") as f:
+                decrypted_stream.write(f.read())
+                
+        decrypted_stream.seek(0)
+        self.wb = openpyxl.load_workbook(decrypted_stream)
         
-        self.wb = openpyxl.load_workbook(self.template_path)
-        self.sheet = self.wb.active  # Assume first sheet is the BoQ
-        
-        # Analyze headers to find ID column
-        header_row = 1
-        id_col_idx = None
-        
-        # Simple heuristic: Look for "Codigo", "Code", "ID" in first 10 rows
-        for r in range(1, 11):
-            for c in range(1, 10):
-                cell_val = self.sheet.cell(row=r, column=c).value
-                if cell_val and isinstance(cell_val, str):
-                    if any(x in cell_val.lower() for x in ['código', 'codigo', 'code', 'id', 'item']):
+        # Scan all sheets for headers
+        for sheet_name in self.wb.sheetnames:
+            sheet = self.wb[sheet_name]
+            
+            header_row = -1
+            id_col_idx = -1
+            cols_map = {}
+            
+            # Probe for header rows (usually within first 40 rows)
+            for r in range(1, 40):
+                for c in range(1, 15):
+                    val = str(sheet.cell(row=r, column=c).value or "").strip().lower()
+                    if val in ["ref code", "código", "codigo", "code", "id", "item"]:
                         header_row = r
                         id_col_idx = c
                         break
-            if id_col_idx:
-                break
+                if header_row != -1:
+                    break
+            
+            if header_row != -1:
+                # Map specific data columns
+                for c in range(1, 30):
+                    val = str(sheet.cell(row=header_row, column=c).value or "").strip().lower()
+                    if not val:
+                        continue
+                    if "quant" in val or "cant" in val or "qty" in val:
+                        cols_map['qty'] = c
+                    elif "unit price" in val or "precio" in val:
+                        cols_map['price'] = c
+                    elif "total" in val:
+                        cols_map['total'] = c
+                    elif val == "notes" or val == "notas":
+                        cols_map['notes'] = c
+                    elif val == "comments" or val == "comentarios":
+                        cols_map['comments'] = c
+                
+                # Index rows by their ID
+                for row in range(header_row + 1, sheet.max_row + 1):
+                    cell_val = sheet.cell(row=row, column=id_col_idx).value
+                    if cell_val and str(cell_val).strip() != "":
+                        clean_id = str(cell_val).strip()
+                        self.id_map[clean_id] = {
+                            "sheet": sheet_name,
+                            "row": row,
+                            "cols": cols_map
+                        }
         
-        if not id_col_idx:
-            print("[WARN] Could not detect ID column in template. Assuming Column A (1).")
-            id_col_idx = 1
-            header_row = 1
+        print(f"   [INFO] Indexed {len(self.id_map)} V3 items across {len(self.wb.sheetnames)} sheets.")
 
-        # Index the sheet
-        print(f"   [INFO] Indexing template items from Column {id_col_idx} (Starting row {header_row+1})...")
-        for row in range(header_row + 1, self.sheet.max_row + 1):
-            cell_val = self.sheet.cell(row=row, column=id_col_idx).value
-            if cell_val:
-                clean_id = str(cell_val).strip()
-                self.id_map[clean_id] = row
-        
-        print(f"   [INFO] Indexed {len(self.id_map)} V3 items from template.")
-
-    def fill_and_save(self, mappings: List[ItemMapping], output_path: str):
+    def fill_and_save(self, mappings: List[ItemMapping], output_path: str, include_traceability: bool = True):
         """
-        Aggregates content via V3 mappings and fills the template.
+        Aggregates content via V3 mappings, fills the template (respecting formulas),
+        and optionally appends an AI Traceability column outside the main tables.
         """
         if not self.wb:
             raise Exception("Template not loaded. Call load_template() first.")
 
         # 1. Aggregation
-        aggregation = defaultdict(lambda: {
-            'qty': 0.0,
-            'sources': [],
-            'notes': set()
-        })
+        aggregation: Dict[str, AggregationData] = defaultdict(AggregationData)
 
         for m in mappings:
-            # Check if this item has a CONFIRMED match (automated or manual)
             v3_id = m.best_match_v3_id
-            
-            # If there's a correction in the future, we would use it here.
-            # For now, we trust best_match_v3_id from the pipeline.
             
             if v3_id and v3_id in self.id_map:
                 qty = 0.0
+                price = 0.0
                 if m.v2_full_item:
-                    qty = m.v2_full_item.quantity
+                    qty = m.v2_full_item.quantity or 0.0
+                    price = m.v2_full_item.unit_price or 0.0
                 
-                aggregation[v3_id]['qty'] += qty
+                aggregation[v3_id].qty += qty
+                if price > 0:
+                     aggregation[v3_id].price += price
+                     aggregation[v3_id].price_count += 1
                 
-                # Collect source info for traceability
+                # Traceability string
                 source_desc = m.v2_description[:30] + "..." if len(m.v2_description) > 30 else m.v2_description
-                aggregation[v3_id]['sources'].append(f"{m.v2_item_id}: {source_desc} ({qty})")
+                aggregation[v3_id].sources.append(f"{m.v2_item_id}: {source_desc} ({qty})")
                 
-                if m.v2_full_item and m.v2_full_item.notes:
-                    aggregation[v3_id]['notes'].add(m.v2_full_item.notes)
+                if m.v2_full_item:
+                    if m.v2_full_item.notes:
+                        if m.v2_full_item.notes not in aggregation[v3_id].notes:
+                            aggregation[v3_id].notes.append(m.v2_full_item.notes)
+                    if m.v2_full_item.characteristics:
+                        aggregation[v3_id].characteristics.extend(m.v2_full_item.characteristics)
 
         # 2. Filling
         print(f"   [INFO] Filling data for {len(aggregation)} aggregated V3 items...")
         
-        # We need to find which columns are Quantity, Price, Notes.
-        # Simple heuristic: look for headers again or assume standard offsets from ID.
-        # Let's try to find headers.
-        qty_col = None
-        price_col = None
-        notes_col = None
-        
-        # Scan header row
-        header_row = 1 # Simplified, reused from load but we don't store it in self. 
-        # Refetching logic is safer or storing it in __init__
-        
-        for c in range(1, 20):
-             val = self.sheet.cell(row=header_row, column=c).value
-             if val and isinstance(val, str):
-                 v = val.lower()
-                 if 'cant' in v or 'qty' in v or 'total' in v or 'medición' in v:
-                     qty_col = c
-                 elif 'precio' in v or 'price' in v or 'unitario' in v:
-                     price_col = c
-                 elif 'notas' in v or 'obs' in v or 'comentarios' in v:
-                     notes_col = c
-
-        # Fallbacks
-        if not qty_col: qty_col = 4 # D
-        if not price_col: price_col = 5 # E
-        if not notes_col: notes_col = 6 # F (or whatever)
+        # Determine traceability columns per sheet
+        trace_cols = {}
+        if include_traceability:
+            for sheet_name in self.wb.sheetnames:
+                 sheet = self.wb[sheet_name]
+                 # Leave one empty column between the table and the AI Notes
+                 trace_col = sheet.max_column + 2
+                 trace_cols[sheet_name] = trace_col
+                 
+                 # Set header somewhere at the top
+                 header_cell = sheet.cell(row=2, column=trace_col)
+                 header_cell.value = "NOTAS Y TRAZABILIDAD IA"
+                 header_cell.font = Font(bold=True, color="FFFFFF")
+                 header_cell.fill = PatternFill(start_color="333333", end_color="333333", fill_type="solid")
+                 sheet.column_dimensions[openpyxl.utils.get_column_letter(trace_col)].width = 50
 
         count_filled = 0
+        
         for v3_id, data in aggregation.items():
-            row_idx = self.id_map[v3_id]
+            info = self.id_map[v3_id]
+            sheet = self.wb[info['sheet']]
+            row_idx = info['row']
+            cols = info['cols']
             
-            # Fill Quantity
-            qty_cell = self.sheet.cell(row=row_idx, column=qty_col)
-            qty_cell.value = data['qty']
+            # Fill Quantity (Only Qty and Price)
+            if 'qty' in cols:
+                sheet.cell(row=row_idx, column=cols['qty']).value = data.qty
+                
+            if 'price' in cols and data.price_count > 0:
+                # Average the unit price if multiple V2s mapped to one V3
+                avg_price = data.price / data.price_count
+                sheet.cell(row=row_idx, column=cols['price']).value = avg_price
             
-            # Fill Notes/Traceability
-            # If notes column exists, put sources there
-            if notes_col:
-                sources_text = "\n".join(data['sources'])
-                existing_notes = self.sheet.cell(row=row_idx, column=notes_col).value or ""
-                new_notes = f"{existing_notes}\n[Origen V2]:\n{sources_text}".strip()
-                self.sheet.cell(row=row_idx, column=notes_col).value = new_notes
-                self.sheet.cell(row=row_idx, column=notes_col).alignment = Alignment(wrap_text=True)
+            # Note: We specifically DO NOT touch cols['total'] or any existing formula.
+            
+            # Fill Traceability
+            if include_traceability:
+                target_col = trace_cols[info['sheet']]
+                
+                new_text: List[str] = []
+                new_text.append("[Origen V2]:\n" + "\n".join(str(s) for s in data.sources))
+                
+                if data.characteristics:
+                    new_text.append("[Características V2]:\n" + ", ".join(str(c) for c in data.characteristics))
+                    
+                if data.notes:
+                    new_text.append("[Notas V2]:\n" + "\n".join(str(n) for n in data.notes))
+                    
+                final_text = "\n\n".join(new_text)
+                
+                target_cell = sheet.cell(row=row_idx, column=target_col)
+                target_cell.value = final_text
+                target_cell.alignment = Alignment(wrap_text=True, vertical='top')
 
             count_filled += 1
 
