@@ -77,3 +77,7 @@ export async function confirmBoqMappings(mappings: Record<string, string>): Prom
     const response = await api.post('/confirm-mappings', { mappings });
     return response.data;
 }
+
+export async function deleteJob(jobId: string): Promise<void> {
+    await api.delete(`/jobs/${jobId}`);
+}

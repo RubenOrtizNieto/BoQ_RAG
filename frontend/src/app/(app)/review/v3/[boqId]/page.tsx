@@ -258,16 +258,18 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               disabled={isConfirmed}
               className="w-full flex flex-col gap-3 overflow-x-hidden"
             >
-              {(selectedItem.top_5_suggestions || []).map((sug: any) => {
+              {(selectedItem.top_5_suggestions || []).map((sug: any, idx: number) => {
+                const suggId = sug.v3_item_id || sug.id || `unknown-${idx}`;
+                const desc = sug.v3_description || sug.description;
                 const confidence = (sug.score * 100).toFixed(0);
                 const isHighConfidence = sug.score > 0.85;
-                const isSelected = mappings[uid] === sug.v3_item_id;
+                const isSelected = mappings[uid] === suggId;
 
                 return (
-                  <div key={sug.v3_item_id}
+                  <div key={`${suggId}-${idx}`}
                     onClick={() => {
                       if (isConfirmed) return;
-                      setMappings(p => ({ ...p, [uid]: sug.v3_item_id }));
+                      setMappings(p => ({ ...p, [uid]: suggId }));
                     }}
                     className={cn(
                       "flex items-start space-x-3 space-y-0 rounded-md border p-4 mb-3 transition-colors",
@@ -275,13 +277,13 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
                       isConfirmed && !isSelected ? "opacity-50 grayscale cursor-default" : ""
                     )}
                   >
-                    <RadioGroupItem value={sug.v3_item_id} id={`${uid}-${sug.v3_item_id}`} className="mt-1" disabled={isConfirmed} />
+                    <RadioGroupItem value={suggId} id={`${uid}-${suggId}-${idx}`} className="mt-1" disabled={isConfirmed} />
                     <div className="flex-1 space-y-3 min-w-0 w-full overflow-hidden">
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                        <p className="text-sm font-mono font-bold text-slate-800 break-all">{sug.v3_item_id}</p>
+                        <p className="text-sm font-mono font-bold text-slate-800 break-all">{suggId}</p>
                         <Badge variant={isHighConfidence ? "default" : "secondary"} className="shrink-0 self-start">{confidence}% Confianza</Badge>
                       </div>
-                      <p className="text-sm font-medium leading-relaxed whitespace-normal break-words">{sug.v3_description}</p>
+                      <p className="text-sm font-medium leading-relaxed whitespace-normal break-words">{desc}</p>
 
                       {/* V3 Details Metrics */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/50 p-3 rounded border border-slate-100">

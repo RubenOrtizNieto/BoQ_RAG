@@ -44,7 +44,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <DataModeToggle />
 
               {/* Link to Process Page */}
-              <a href="/data" className="text-sm font-medium hover:underline text-primary">Nuevo Proceso</a>
+              <a href="/process" className="text-sm font-medium hover:underline text-primary">Nuevo Proceso</a>
 
               <NavUser
                 user={{
