@@ -35,6 +35,7 @@ class Job(BaseModel):
     error: Optional[str] = None
     v2_file_name: Optional[str] = None
     v3_file_name: Optional[str] = None
+    project_title: Optional[str] = None
 
 # --- Service Class ---
 
@@ -73,10 +74,18 @@ class JobManager:
 
     def create_job(self, technology: str, v2_file_name: Optional[str] = None, v3_file_name: Optional[str] = None) -> Job:
         job_id = str(uuid.uuid4())
-        job = Job(id=job_id, technology=technology, v2_file_name=v2_file_name, v3_file_name=v3_file_name)
+        project_title = v2_file_name if v2_file_name else f"Job {job_id[:8]}"
+        job = Job(id=job_id, technology=technology, v2_file_name=v2_file_name, v3_file_name=v3_file_name, project_title=project_title)
         self.jobs[job_id] = job
         self._save_jobs()
         return job
+
+    def update_job_title(self, job_id: str, title: str) -> Optional[Job]:
+        if job_id in self.jobs:
+            self.jobs[job_id].project_title = title
+            self._save_jobs()
+            return self.jobs[job_id]
+        return None
 
     def get_job(self, job_id: str) -> Optional[Job]:
         return self.jobs.get(job_id)
@@ -111,7 +120,7 @@ class JobManager:
         
         # Filter by technology if provided
         if technology:
-            all_jobs = [j for j in all_jobs if j.technology.lower() == technology.lower()]
+            all_jobs = [j for j in all_jobs if j.technology.upper() == technology.upper()]
             
         # Sort by created_at desc
         all_jobs.sort(key=lambda x: x.created_at, reverse=True)

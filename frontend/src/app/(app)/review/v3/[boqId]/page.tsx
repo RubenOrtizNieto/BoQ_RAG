@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useDataMode } from '@/contexts/data-mode-context';
-import { getJobReportConfig, API_BASE_URL } from '@/lib/api';
+import { getJobReportConfig, API_BASE_URL, updateJobTitle } from '@/lib/api';
 import { mockMappingReport } from '@/lib/mock-data';
 import axios from 'axios';
 import { JobHierarchy } from '@/components/boq/JobHierarchy';
@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
-import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle } from 'lucide-react';
+import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle, Pencil } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ItemMapping } from '@/types/job';
@@ -28,6 +28,9 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [report, setReport] = useState<any>(null);
+
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const [editedTitle, setEditedTitle] = useState("");
 
   const [selectedItemUid, setSelectedItemUid] = useState<string | null>(null);
 
@@ -50,6 +53,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
         data.mappings = mappedData;
 
         setReport(data);
+        setEditedTitle(data.project_title || '');
 
         const initialMappings: Record<string, string> = {};
         const initialStatuses: Record<string, 'confirmed' | 'pending' | 'custom'> = {};
@@ -405,9 +409,65 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
       {/* Header and Progress Bar */}
       <div className="flex flex-col gap-4 shrink-0 bg-white p-4 rounded-lg shadow-sm border border-slate-100">
         <div className="flex items-center justify-between">
-          <div className='flex flex-col'>
-            <h1 className="text-3xl font-bold tracking-tight">Revisión de BoQ: {report.project_title}</h1>
-            <p className="text-muted-foreground">
+          <div className='flex flex-col w-full max-w-2xl'>
+            <div className="flex items-center gap-3">
+              {isEditingTitle ? (
+                <div className="flex items-center gap-2 w-full">
+                  <Input
+                    value={editedTitle}
+                    onChange={(e) => setEditedTitle(e.target.value)}
+                    className="text-2xl font-bold h-10 w-full"
+                    autoFocus
+                    onKeyDown={async (e) => {
+                      if (e.key === 'Enter') {
+                        if (editedTitle.trim()) {
+                          try {
+                            await updateJobTitle(boqId, editedTitle.trim());
+                            setReport({ ...report, project_title: editedTitle.trim() });
+                            setIsEditingTitle(false);
+                            toast({ title: "Título actualizado", description: "El nombre del proyecto ha sido modificado." });
+                          } catch (error) {
+                            toast({ title: "Error", description: "No se pudo actualizar el título", variant: "destructive" });
+                          }
+                        }
+                      } else if (e.key === 'Escape') {
+                        setIsEditingTitle(false);
+                        setEditedTitle(report.project_title || "");
+                      }
+                    }}
+                  />
+                  <Button size="sm" onClick={async () => {
+                    if (editedTitle.trim()) {
+                      try {
+                        await updateJobTitle(boqId, editedTitle.trim());
+                        setReport({ ...report, project_title: editedTitle.trim() });
+                        setIsEditingTitle(false);
+                        toast({ title: "Título actualizado", description: "El nombre del proyecto ha sido modificado." });
+                      } catch (error) {
+                        toast({ title: "Error", description: "No se pudo actualizar el título", variant: "destructive" });
+                      }
+                    }
+                  }}><Check className="h-4 w-4" /></Button>
+                  <Button size="sm" variant="outline" onClick={() => {
+                    setIsEditingTitle(false);
+                    setEditedTitle(report.project_title || "");
+                  }}><XCircle className="h-4 w-4" /></Button>
+                </div>
+              ) : (
+                <>
+                  <h1 className="text-3xl font-bold tracking-tight truncate" title={report.project_title || ""}>
+                    Revisión de BoQ: {report.project_title || "Proyecto sin título"}
+                  </h1>
+                  <Button variant="ghost" size="icon" onClick={() => {
+                    setEditedTitle(report.project_title || "");
+                    setIsEditingTitle(true);
+                  }}>
+                    <Pencil className="h-4 w-4 text-muted-foreground" />
+                  </Button>
+                </>
+              )}
+            </div>
+            <p className="text-muted-foreground mt-1">
               Revise, corrija y confirme los mapeos para cada item del BoQ.
             </p>
           </div>

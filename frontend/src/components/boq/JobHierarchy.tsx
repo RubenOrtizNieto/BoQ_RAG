@@ -2,60 +2,53 @@
 
 import React, { useState, useMemo, useRef } from 'react';
 import { ItemMapping } from '@/types/job';
-import { CheckCircle, AlertCircle, HelpCircle, ChevronRight, ChevronDown, Layers } from 'lucide-react';
+import { CheckCircle, AlertCircle, HelpCircle, ChevronRight, ChevronDown, Folder, FolderOpen } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
-// V3-centric grouping
-interface V3GroupNode {
-    v3Id: string;
-    description: string;
+interface SubchapterNode {
+    id: string;
+    name: string;
     items: ItemMapping[];
 }
 
-function buildV3Hierarchy(mappings: ItemMapping[], statuses: Record<string, string>, mappingsSelected: Record<string, string>): V3GroupNode[] {
-    const groups: Record<string, V3GroupNode> = {};
-    const unmappedGroupId = "SIN_ASIGNAR";
+interface ChapterNode {
+    id: string;
+    name: string;
+    subchapters: Record<string, SubchapterNode>;
+}
+
+function buildV2Hierarchy(mappings: ItemMapping[]): ChapterNode[] {
+    const chapters: Record<string, ChapterNode> = {};
 
     mappings.forEach(mapping => {
-        const uid = (mapping as any)._uid;
-        // Find the current selected v3 id from state, or default to best match
-        let targetV3 = mappingsSelected[uid] || mapping.best_match_v3_id || unmappedGroupId;
+        let chapName = mapping.v2_chapter || 'General';
+        let subName = mapping.v2_subchapter || 'General';
 
-        // If pending with no best match, it's unmapped.
-        if (!targetV3) {
-            targetV3 = unmappedGroupId;
+        if (!chapters[chapName]) {
+            chapters[chapName] = { id: chapName, name: chapName, subchapters: {} };
         }
 
-        if (!groups[targetV3]) {
-            // Attempt to find description for header
-            let desc = targetV3 === unmappedGroupId ? "Ítems sin sugerencia V3" : "Cluster V3";
-            if (targetV3 !== unmappedGroupId && mapping.top_5_suggestions) {
-                const matchSug = mapping.top_5_suggestions.find(s => s.v3_item_id === targetV3);
-                if (matchSug) desc = matchSug.v3_description;
-            }
-
-            groups[targetV3] = {
-                v3Id: targetV3,
-                description: desc,
-                items: []
-            };
+        if (!chapters[chapName].subchapters[subName]) {
+            chapters[chapName].subchapters[subName] = { id: subName, name: subName, items: [] };
         }
-        groups[targetV3].items.push(mapping);
+
+        chapters[chapName].subchapters[subName].items.push(mapping);
     });
 
-    // Sort: Defined ones first, unassigned last
-    return Object.values(groups).sort((a, b) => {
-        if (a.v3Id === unmappedGroupId) return 1;
-        if (b.v3Id === unmappedGroupId) return -1;
-        return a.v3Id.localeCompare(b.v3Id);
+    return Object.values(chapters).sort((a, b) => a.name.localeCompare(b.name)).map(chap => {
+        // Sort subchapters
+        const sortedSubs = Object.values(chap.subchapters).sort((a, b) => a.name.localeCompare(b.name));
+        const subDict: Record<string, SubchapterNode> = {};
+        sortedSubs.forEach(s => subDict[s.id] = s);
+        return { ...chap, subchapters: subDict };
     });
 }
 
-// Flattened row type
 type VirtualRow =
-    | { type: 'v3_group', id: string, data: V3GroupNode }
-    | { type: 'item', id: string, data: ItemMapping, groupId: string };
+    | { type: 'chapter', id: string, data: ChapterNode }
+    | { type: 'subchapter', id: string, data: SubchapterNode, chapterId: string }
+    | { type: 'item', id: string, data: ItemMapping, chapterId: string, subchapterId: string };
 
 interface JobHierarchyProps {
     mappings: ItemMapping[];
@@ -66,13 +59,17 @@ interface JobHierarchyProps {
 }
 
 export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentMappings = {}, onSelectItem }: JobHierarchyProps) {
-    const groups = useMemo(() => buildV3Hierarchy(mappings, statuses, currentMappings), [mappings, statuses, currentMappings]);
+    const chapters = useMemo(() => buildV2Hierarchy(mappings), [mappings]);
 
-    // By default, expand all groups
-    const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(groups.map(g => g.v3Id)));
+    // By default, expand all chapters and subchapters
+    const [expandedChapters, setExpandedChapters] = useState<Set<string>>(new Set(chapters.map(c => c.id)));
+    const [expandedSubchapters, setExpandedSubchapters] = useState<Set<string>>(new Set(
+        chapters.flatMap(c => Object.values(c.subchapters).map(s => `${c.id}::${s.id}`))
+    ));
 
-    const toggleGroup = (id: string) => {
-        setExpandedGroups(prev => {
+    const toggleChapter = (id: string, e: React.MouseEvent) => {
+        e.stopPropagation();
+        setExpandedChapters(prev => {
             const next = new Set(prev);
             if (next.has(id)) next.delete(id);
             else next.add(id);
@@ -80,19 +77,36 @@ export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentM
         });
     };
 
+    const toggleSubchapter = (chapterId: string, subId: string, e: React.MouseEvent) => {
+        e.stopPropagation();
+        const key = `${chapterId}::${subId}`;
+        setExpandedSubchapters(prev => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    };
+
     const flatRows = useMemo<VirtualRow[]>(() => {
         const rows: VirtualRow[] = [];
-        for (const grp of groups) {
-            rows.push({ type: 'v3_group', id: grp.v3Id, data: grp });
-            if (expandedGroups.has(grp.v3Id)) {
-                for (const item of grp.items) {
-                    const itemId = (item as any)._uid || item.v2_item_id;
-                    rows.push({ type: 'item', id: itemId, data: item, groupId: grp.v3Id });
+        for (const chap of chapters) {
+            rows.push({ type: 'chapter', id: chap.id, data: chap });
+            if (expandedChapters.has(chap.id)) {
+                for (const sub of Object.values(chap.subchapters)) {
+                    rows.push({ type: 'subchapter', id: sub.id, data: sub, chapterId: chap.id });
+                    const subKey = `${chap.id}::${sub.id}`;
+                    if (expandedSubchapters.has(subKey)) {
+                        for (const item of sub.items) {
+                            const itemId = (item as any)._uid || item.v2_item_id;
+                            rows.push({ type: 'item', id: itemId, data: item, chapterId: chap.id, subchapterId: sub.id });
+                        }
+                    }
                 }
             }
         }
         return rows;
-    }, [groups, expandedGroups]);
+    }, [chapters, expandedChapters, expandedSubchapters]);
 
     const parentRef = useRef<HTMLDivElement>(null);
 
@@ -101,10 +115,11 @@ export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentM
         getScrollElement: () => parentRef.current,
         estimateSize: (index) => {
             const row = flatRows[index];
-            if (row.type === 'v3_group') return 48; // group header
-            return 60; // item approx height
+            if (row.type === 'chapter') return 40;
+            if (row.type === 'subchapter') return 36;
+            return 32; // item height - very compact
         },
-        overscan: 10,
+        overscan: 20,
     });
 
     return (
@@ -131,49 +146,52 @@ export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentM
                                 transform: `translateY(${virtualItem.start}px)`,
                             }}
                         >
-                            {row.type === 'v3_group' && (
+                            {row.type === 'chapter' && (
                                 <div
-                                    className="flex flex-col p-2 border-b cursor-pointer hover:bg-slate-50 transition-colors bg-slate-100/50 mt-1 rounded-t-md"
-                                    onClick={() => toggleGroup(row.id)}
+                                    className="flex items-center p-2 border-b cursor-pointer hover:bg-slate-50 transition-colors bg-slate-100/80 rounded-t-md text-sm font-bold text-slate-800"
+                                    onClick={(e) => toggleChapter(row.id, e)}
                                 >
-                                    <div className="flex items-center font-semibold text-sm text-slate-800">
-                                        {expandedGroups.has(row.id) ? (
-                                            <ChevronDown className="h-4 w-4 mr-2 text-primary" />
-                                        ) : (
-                                            <ChevronRight className="h-4 w-4 mr-2 text-primary" />
-                                        )}
-                                        <Layers className="h-4 w-4 mr-2 text-slate-500 hidden sm:block" />
-                                        <span className="break-words whitespace-normal flex-1">{row.id === "SIN_ASIGNAR" ? "Sin Sugerencia Activa" : row.id}</span>
-                                        <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-full ml-2 shrink-0">
-                                            {row.data.items.length} ítems
-                                        </span>
-                                    </div>
-                                    <div className="text-[10px] text-muted-foreground ml-8 break-words whitespace-normal pr-2">
-                                        {row.data.description}
-                                    </div>
+                                    {expandedChapters.has(row.id) ? (
+                                        <ChevronDown className="h-4 w-4 mr-2 text-primary shrink-0" />
+                                    ) : (
+                                        <ChevronRight className="h-4 w-4 mr-2 text-primary shrink-0" />
+                                    )}
+                                    <span className="truncate flex-1" title={row.data.name}>
+                                        {row.data.name}
+                                    </span>
+                                </div>
+                            )}
+
+                            {row.type === 'subchapter' && (
+                                <div
+                                    className="flex items-center py-1.5 px-2 ml-4 border-b border-dashed border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors bg-slate-50/50 text-xs font-semibold text-slate-700"
+                                    onClick={(e) => toggleSubchapter(row.chapterId, row.id, e)}
+                                >
+                                    {expandedSubchapters.has(`${row.chapterId}::${row.id}`) ? (
+                                        <FolderOpen className="h-3.5 w-3.5 mr-2 text-blue-500 shrink-0" />
+                                    ) : (
+                                        <Folder className="h-3.5 w-3.5 mr-2 text-blue-500 shrink-0" />
+                                    )}
+                                    <span className="truncate flex-1" title={row.data.name}>
+                                        {row.data.name}
+                                    </span>
                                 </div>
                             )}
 
                             {row.type === 'item' && (
                                 <div
                                     className={cn(
-                                        "ml-4 p-2 mr-2 mb-1 rounded-md cursor-pointer text-xs flex items-start gap-2 transition-colors border-l-2",
+                                        "ml-8 py-1.5 px-2 cursor-pointer text-xs flex items-center gap-2 transition-colors border-l-2",
                                         selectedItemId === row.id
-                                            ? "bg-primary/10 border-l-primary"
+                                            ? "bg-primary/10 border-l-primary shadow-sm"
                                             : "border-l-transparent hover:bg-muted"
                                     )}
                                     onClick={() => onSelectItem(row.data)}
                                 >
                                     <StatusIcon mapping={row.data} status={statuses[(row.data as any)._uid]} />
-                                    <div className="flex-1 min-w-0">
-                                        <div className="font-mono text-[10px] text-muted-foreground flex justify-between">
-                                            <span>{row.data.v2_item_id}</span>
-                                            {row.data.v2_full_item?.quantity && <span className="font-semibold text-slate-500">{row.data.v2_full_item.quantity}{row.data.v2_full_item.unit}</span>}
-                                        </div>
-                                        <div className="font-medium text-slate-700 break-words whitespace-normal mt-1 leading-tight">
-                                            {row.data.v2_description}
-                                        </div>
-                                    </div>
+                                    <span className="font-mono text-[11px] truncate flex-1 text-slate-700" title={row.data.v2_item_id}>
+                                        {row.data.v2_item_id}
+                                    </span>
                                 </div>
                             )}
                         </div>
@@ -185,13 +203,13 @@ export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentM
 }
 
 function StatusIcon({ mapping, status }: { mapping: ItemMapping, status?: string }) {
-    if (status === 'confirmed') return <CheckCircle className="h-4 w-4 text-green-500 mt-0.5 shrink-0" title="Confirmado" />;
-    if (status === 'custom') return <CheckCircle className="h-4 w-4 text-blue-500 mt-0.5 shrink-0" title="Manual" />;
+    if (status === 'confirmed') return <CheckCircle className="h-4 w-4 text-green-500 shrink-0" title="Revisado / Confirmado" />;
+    if (status === 'custom') return <CheckCircle className="h-4 w-4 text-blue-500 shrink-0" title="Revisado / Manual" />;
 
     // Check confidence of top match for pending state
     const topScore = mapping.top_5_suggestions?.[0]?.score || 0;
 
-    if (topScore > 0.85) return <HelpCircle className="h-4 w-4 text-slate-300 mt-0.5 shrink-0" title="Pendiente (Alta Confianza)" />;
-    if (topScore > 0.6) return <HelpCircle className="h-4 w-4 text-yellow-500/50 mt-0.5 shrink-0" title="Pendiente (Confianza Media)" />;
-    return <AlertCircle className="h-4 w-4 text-red-500/50 mt-0.5 shrink-0" title="Pendiente (Baja Confianza)" />;
+    if (topScore > 0.85) return <HelpCircle className="h-4 w-4 text-slate-300 shrink-0" title="Pendiente (Alta Confianza)" />;
+    if (topScore > 0.6) return <HelpCircle className="h-4 w-4 text-yellow-500/50 shrink-0" title="Pendiente (Confianza Media)" />;
+    return <AlertCircle className="h-4 w-4 text-red-500/50 shrink-0" title="Pendiente (Baja Confianza)" />;
 }

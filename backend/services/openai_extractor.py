@@ -191,7 +191,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
     "top_5_suggestions": [
         {{
             "v3_item_id": "id",
-            "v3_description": "descripción debe coincidir exactamente con el candidato",
+            "v3_description": "La descripción original LIMPIA del candidato, sin el ID, sin la Unidad, sin scores ni etiquetas <Prev/Next>",
             "score": 0.95,
             "reasoning": "explicación detallada justificando el score. Si usas un precedente, explica POR QUÉ aplica a este caso."
         }}

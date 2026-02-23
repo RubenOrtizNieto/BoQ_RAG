@@ -22,6 +22,7 @@ export interface Job {
     error?: string;
     v2_file_name?: string;
     v3_file_name?: string;
+    project_title?: string;
 }
 
 // --- BoQ Data Models (matching backend) ---
@@ -40,6 +41,8 @@ export interface MatchSuggestion {
     source: string;
     prev_item?: NeighborContext;
     next_item?: NeighborContext;
+    v3_chapter?: string;
+    v3_subchapter?: string;
     thought_trace?: string;
     v3_full_item?: {
         unit: string;
@@ -52,6 +55,8 @@ export interface MatchSuggestion {
 export interface ItemMapping {
     v2_item_id: string;
     v2_description: string;
+    v2_chapter?: string;
+    v2_subchapter?: string;
     best_match_v3_id?: string;
     historical_match_used: boolean;
     global_rule_used: boolean;

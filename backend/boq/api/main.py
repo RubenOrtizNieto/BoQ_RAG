@@ -2,6 +2,7 @@ from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException, Bac
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from typing import List, Optional
 import shutil
 import os
@@ -181,6 +182,45 @@ async def get_result(job_id: str, traceability: bool = True):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=filename
     )
+
+class JobTitleUpdate(BaseModel):
+    title: str
+
+@app.patch("/jobs/{job_id}/title")
+async def update_job_title_endpoint(
+    job_id: str,
+    update_data: JobTitleUpdate,
+    current_user = Depends(get_current_active_user)
+):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    # Update memory and jobs.json
+    job_manager.update_job_title(job_id, update_data.title)
+
+    # Update mapping_report.json if exists
+    job_dir = os.path.dirname(job.result_path) if job.result_path else os.path.join(UPLOAD_DIR, job_id)
+    report_path = os.path.join(job_dir, "mapping_report.json")
+    
+    # Fallback if report is not found at the result_path dir (which was a known issue in other endpoints)
+    if not os.path.exists(report_path):
+        report_path = os.path.join(UPLOAD_DIR, job_id, "mapping_report.json")
+    
+    if os.path.exists(report_path):
+        import json
+        try:
+            with open(report_path, "r", encoding="utf-8") as f:
+                report_data = json.load(f)
+            
+            report_data["project_title"] = update_data.title
+            
+            with open(report_path, "w", encoding="utf-8") as f:
+                json.dump(report_data, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"[ERROR] Could not update title in JSON report: {e}")
+            
+    return {"message": "Job title updated successfully", "new_title": update_data.title}
 
 @app.delete("/jobs/{job_id}")
 async def delete_job_endpoint(job_id: str):

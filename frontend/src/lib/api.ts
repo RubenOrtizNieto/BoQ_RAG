@@ -81,3 +81,8 @@ export async function confirmBoqMappings(mappings: Record<string, string>): Prom
 export async function deleteJob(jobId: string): Promise<void> {
     await api.delete(`/jobs/${jobId}`);
 }
+
+export async function updateJobTitle(jobId: string, title: string): Promise<{ message: string, new_title: string }> {
+    const response = await api.patch(`/jobs/${jobId}/title`, { title });
+    return response.data;
+}

@@ -110,6 +110,22 @@ function SuggestionCard({ suggestion, isSelected }: { suggestion: MatchSuggestio
                 </div>
                 <p className="font-medium leading-normal">{suggestion.v3_description}</p>
 
+                {/* Optional context badges for chapter and subchapter */}
+                {(suggestion.v3_chapter || suggestion.v3_subchapter) && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                        {suggestion.v3_chapter && (
+                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-blue-100 text-blue-800 hover:bg-blue-100 border-none">
+                                {suggestion.v3_chapter}
+                            </Badge>
+                        )}
+                        {suggestion.v3_subchapter && (
+                            <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-slate-100 text-slate-700 hover:bg-slate-100 border-none">
+                                {suggestion.v3_subchapter}
+                            </Badge>
+                        )}
+                    </div>
+                )}
+
                 {/* Visual Diff / Reasoning */}
                 <div className="text-xs text-muted-foreground mt-2 bg-muted p-2 rounded">
                     <span className="font-semibold text-primary">IA:</span> {suggestion.reasoning}

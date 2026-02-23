@@ -239,6 +239,8 @@ def find_top_k_candidates_hierarchical(
             "id": item['id'],
             "desc": item['item_obj'].description,
             "unit": item['item_obj'].unit,
+            "chapter": item['chapter_desc'],
+            "subchapter": item['subchapter_desc'],
             "item_obj": item['item_obj'],  # Objeto completo para contexto detallado
             "score": final_score,
             "components": {

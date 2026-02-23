@@ -116,8 +116,8 @@ function JobCard({ job, onClick }: { job: Job, onClick: () => void }) {
   return (
     <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={onClick}>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium truncate pr-2" title={job.v2_file_name || job.id}>
-          {job.technology} - {job.v2_file_name || job.id.slice(0, 8)}
+        <CardTitle className="text-sm font-medium truncate pr-2" title={job.project_title || job.v2_file_name || job.id}>
+          {job.technology} - {job.project_title || job.v2_file_name || job.id.slice(0, 8)}
         </CardTitle>
         <Badge variant={job.status === 'failed' ? 'destructive' : 'secondary'} className="capitalize">
           {job.status}
