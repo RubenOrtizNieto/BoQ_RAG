@@ -32,7 +32,9 @@ Eres un experto Quantity Surveyor. Extrae los datos de este fragmento de presupu
 {prompt_examples}
 
 REGLAS IMPORTANTES (ALINEACIÓN V2 -> V3):
-- Respeta la jerarquía dimensional: Capítulos -> Subcapítulos -> Ítems.
+- Respeta la jerarquía dimensional: Capítulos -> Subcapítulos -> Ítems. Todos los ítems deben tener un padre.
+  * **Excepción de Páginas Cortadas**: Si la página actual contiene ítems ("1.1.2 - Tornillo") pero el título del Capítulo quedó en la página anterior, **NO LOS OMITAS**. Estructúralos bajo un Capítulo llamado "Continuación" y un Subcapítulo "Continuación". JAMÁS entregues ítems huérfanos fuera del array `chapters`.
+- **Ignorar Páginas Descriptivas**: Es muy común que las primeras páginas del PDF contengan carátulas, textos legales, introducciones o resúmenes globales sin ítems accionables. Si detectas que el texto actual NO contiene partidas presupuestarias reales, devuelve un JSON con la lista de `chapters` vacía ([]). NO inventes ítems basándote en la introducción.
 - **Normalización de Unidades**: ESTRICTAMENTE convierte las unidades a los estándares del catálogo V3:
   * "ud", "und", "unidad", "pieza", "pza" -> Convertir a "Each"
   * "ml", "metro lineal", "m." -> Convertir a "m"
@@ -215,15 +217,17 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
         for s in result.get("top_5_suggestions", []):
             original_cand = candidates_lookup.get(s['v3_item_id'])
             
-            # Crear MatchSuggestion
+            # Crear MatchSuggestion, priorizando la descripción original completa sobre la truncada que devuelve el LLM
+            v3_desc_full = original_cand['desc'] if original_cand and 'desc' in original_cand else s.get('v3_description', '')
+            
             ms = MatchSuggestion(
                 v3_item_id=s['v3_item_id'],
-                v3_description=s['v3_description'],
+                v3_description=v3_desc_full,
                 v3_full_item=original_cand.get('item_obj') if original_cand else None, # Inyectar objeto completo
                 v3_chapter=original_cand.get('chapter', "") if original_cand else "",
                 v3_subchapter=original_cand.get('subchapter', "") if original_cand else "",
-                score=s['score'],
-                reasoning=s['reasoning'],
+                score=s.get('score', 0.0),
+                reasoning=s.get('reasoning', ''),
                 source="LLM"
             )
             

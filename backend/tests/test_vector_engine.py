@@ -23,7 +23,6 @@ def test_single_embedding():
 
 def test_batch_embedding():
     print("\n[TEST] Test 2: Batch Embedding (New items or Cached)...")
-    # Usa un prefijo constante para probar el cache si se corre varias veces
     texts = [f"Item {i} for batch test stable" for i in range(5)]
     
     start = time.time()
@@ -35,10 +34,12 @@ def test_batch_embedding():
         assert len(e) == 1536
         
     print(f"   [OK] Processed 5 items in {duration:.4f}s")
-    return texts
+    # Pytest tests shouldn't return values for other tests
+    assert True
 
-def test_cache_hit(texts):
+def test_cache_hit():
     print("\n[TEST] Test 3: Cache Hit (Same items)...")
+    texts = [f"Item {i} for batch test stable" for i in range(5)]
     
     start = time.time()
     embs = get_embeddings_batch(texts)
@@ -56,8 +57,8 @@ if __name__ == "__main__":
     
     try:
         test_single_embedding()
-        batch_texts = test_batch_embedding()
-        test_cache_hit(batch_texts)
+        test_batch_embedding()
+        test_cache_hit()
         print("\n[SUCCESS] ALL TESTS PASSED")
     except Exception as e:
         print(f"\n[FAILED] TEST FAILED: {e}")

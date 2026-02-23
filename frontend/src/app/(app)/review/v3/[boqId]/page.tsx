@@ -82,6 +82,12 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
     return report.mappings.find((m: any) => m._uid === selectedItemUid);
   }, [report, selectedItemUid]);
 
+  // Derived state for the UI to understand current effective grouping
+  const currentGroupId = useMemo(() => {
+    if (!selectedItem) return null;
+    return mappings[selectedItem._uid] || selectedItem.best_match_v3_id;
+  }, [selectedItem, mappings]);
+
   const progressStats = useMemo(() => {
     if (!report) return { pending: 0, confirmed: 0, custom: 0, total: 0 };
     const total = report.mappings.length;
@@ -170,10 +176,17 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
     return (
       <div className="flex flex-col h-full gap-4 relative">
         <Card className="border-l-4 border-l-blue-500 shrink-0 w-full overflow-hidden">
-          <CardHeader className="py-3 bg-slate-50 w-full">
-            <CardTitle className="text-sm font-mono text-muted-foreground break-all">
-              {selectedItem.v2_item_id}
-            </CardTitle>
+          <CardHeader className="py-3 bg-slate-50 w-full flex flex-col gap-1">
+            <div className="flex justify-between items-start">
+              <CardTitle className="text-sm font-mono text-muted-foreground break-all">
+                {selectedItem.v2_item_id}
+              </CardTitle>
+              {currentGroupId && (
+                <Badge variant="outline" className="text-[10px] bg-white border-blue-200 text-blue-700">
+                  Grupo Actual: {currentGroupId}
+                </Badge>
+              )}
+            </div>
             <div className="text-lg font-semibold whitespace-normal break-words leading-tight">{selectedItem.v2_description}</div>
           </CardHeader>
           <CardContent className="pt-4 flex flex-col gap-3 text-sm">
@@ -278,7 +291,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
                     )}
                   >
                     <RadioGroupItem value={suggId} id={`${uid}-${suggId}-${idx}`} className="mt-1" disabled={isConfirmed} />
-                    <div className="flex-1 space-y-3 min-w-0 w-full overflow-hidden">
+                    <div className="flex-1 space-y-3 min-w-0 w-full">
                       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                         <p className="text-sm font-mono font-bold text-slate-800 break-all">{suggId}</p>
                         <Badge variant={isHighConfidence ? "default" : "secondary"} className="shrink-0 self-start">{confidence}% Confianza</Badge>
@@ -288,13 +301,13 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
                       {/* V3 Details Metrics */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/50 p-3 rounded border border-slate-100">
                         <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Unidad:</span> <span className="font-semibold break-all">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
-                        <div className="flex flex-col overflow-hidden"><span className="text-muted-foreground mb-0.5">Cantidad:</span> <span className="font-semibold break-words whitespace-normal leading-tight">{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
-                        <div className="flex flex-col overflow-hidden"><span className="text-muted-foreground mb-0.5">Precio Unit.:</span> <span className="font-semibold break-all whitespace-normal leading-tight">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
+                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Cantidad:</span> <span className="font-semibold break-words whitespace-normal leading-tight">{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
+                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Precio Unit.:</span> <span className="font-semibold break-all whitespace-normal leading-tight">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
                       </div>
 
                       {/* Characteristics and Notes */}
                       {sug.v3_full_item?.characteristics && sug.v3_full_item.characteristics.length > 0 && (
-                        <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded border border-slate-200 w-full overflow-hidden">
+                        <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded border border-slate-200 w-full">
                           <span className="font-bold text-slate-700 block mb-2">Características:</span>
                           <ul className="list-disc pl-5 space-y-1">
                             {sug.v3_full_item.characteristics.map((char: string, idx: number) => (
@@ -441,6 +454,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               mappings={report.mappings}
               selectedItemId={selectedItemUid || undefined}
               statuses={statuses}
+              currentMappings={mappings}
               onSelectItem={(item: any) => setSelectedItemUid(item._uid)}
             />
           </div>

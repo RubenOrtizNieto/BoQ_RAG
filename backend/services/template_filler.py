@@ -118,8 +118,13 @@ class TemplateFiller:
         if not self.wb:
             raise Exception("Template not loaded. Call load_template() first.")
 
-        # 1. Aggregation
+        # 1. Aggregation (1:M Handling)
         aggregation: Dict[str, AggregationData] = defaultdict(AggregationData)
+        
+        # Track units to detect incompatible summations (e.g. m vs ud)
+        aggregated_units: Dict[str, set] = defaultdict(set)
+        # Store structured traceability information grouped
+        grouped_traceability: Dict[str, List[Dict]] = defaultdict(list)
 
         for m in mappings:
             v3_id = m.best_match_v3_id
@@ -127,25 +132,31 @@ class TemplateFiller:
             if v3_id and v3_id in self.id_map:
                 qty = 0.0
                 price = 0.0
+                v2_unit = "N/A"
                 if m.v2_full_item:
                     qty = m.v2_full_item.quantity or 0.0
                     price = m.v2_full_item.unit_price or 0.0
+                    v2_unit = m.v2_full_item.unit or "N/A"
                 
+                aggregated_units[v3_id].add(str(v2_unit).lower())
+                
+                # We store the *subtotal* in price temporarily to calculate the weighted average later
                 aggregation[v3_id].qty += qty
                 if price > 0:
-                     aggregation[v3_id].price += price
+                     aggregation[v3_id].price += (price * qty)  # Weighted average subtotal accumulated
                      aggregation[v3_id].price_count += 1
                 
-                # Traceability string
-                source_desc = m.v2_description[:30] + "..." if len(m.v2_description) > 30 else m.v2_description
-                aggregation[v3_id].sources.append(f"{m.v2_item_id}: {source_desc} ({qty})")
-                
-                if m.v2_full_item:
-                    if m.v2_full_item.notes:
-                        if m.v2_full_item.notes not in aggregation[v3_id].notes:
-                            aggregation[v3_id].notes.append(m.v2_full_item.notes)
-                    if m.v2_full_item.characteristics:
-                        aggregation[v3_id].characteristics.extend(m.v2_full_item.characteristics)
+                # Structured Traceability Context
+                trace_entry = {
+                    "v2_id": m.v2_item_id,
+                    "desc": m.v2_description[:40] + "..." if len(m.v2_description) > 40 else m.v2_description,
+                    "qty": qty,
+                    "price": price,
+                    "unit": v2_unit,
+                    "notes": m.v2_full_item.notes if m.v2_full_item and m.v2_full_item.notes else "",
+                    "chars": m.v2_full_item.characteristics if m.v2_full_item and m.v2_full_item.characteristics else []
+                }
+                grouped_traceability[v3_id].append(trace_entry)
 
         # 2. Filling
         print(f"   [INFO] Filling data for {len(aggregation)} aggregated V3 items...")
@@ -164,7 +175,7 @@ class TemplateFiller:
                  header_cell.value = "NOTAS Y TRAZABILIDAD IA"
                  header_cell.font = Font(bold=True, color="FFFFFF")
                  header_cell.fill = PatternFill(start_color="333333", end_color="333333", fill_type="solid")
-                 sheet.column_dimensions[openpyxl.utils.get_column_letter(trace_col)].width = 50
+                 sheet.column_dimensions[openpyxl.utils.get_column_letter(trace_col)].width = 75
 
         count_filled = 0
         
@@ -174,31 +185,54 @@ class TemplateFiller:
             row_idx = info['row']
             cols = info['cols']
             
-            # Fill Quantity (Only Qty and Price)
+            # Unit collision check
+            unit_warning = ""
+            units_set = aggregated_units[v3_id]
+            if len(units_set) > 1:
+                unit_warning = f"\n[!! WARNING !!]: Colisión de unidades V2 agrupadas: {', '.join(units_set)}."
+            
+            # Fill Quantity
             if 'qty' in cols:
                 sheet.cell(row=row_idx, column=cols['qty']).value = data.qty
                 
+            # Fill Weighted Average Price
             if 'price' in cols and data.price_count > 0:
-                # Average the unit price if multiple V2s mapped to one V3
-                avg_price = data.price / data.price_count
-                sheet.cell(row=row_idx, column=cols['price']).value = avg_price
+                if data.qty > 0:
+                    # Weighted average: Sum(Price * Qty) / Sum(Qty)
+                    weighted_avg_price = data.price / data.qty
+                else:
+                    # Fallback if qty is 0 but price exists (unlikely but safe)
+                    weighted_avg_price = 0.0
+                sheet.cell(row=row_idx, column=cols['price']).value = weighted_avg_price
             
             # Note: We specifically DO NOT touch cols['total'] or any existing formula.
             
-            # Fill Traceability
+            # Fill Traceability Stuctured String
             if include_traceability:
                 target_col = trace_cols[info['sheet']]
                 
-                new_text: List[str] = []
-                new_text.append("[Origen V2]:\n" + "\n".join(str(s) for s in data.sources))
+                trace_lines = []
+                trace_entries = grouped_traceability[v3_id]
+                trace_lines.append(f"AGRUPACIÓN V2 ({len(trace_entries)} ítems origen):")
+                if unit_warning:
+                    trace_lines.append(unit_warning)
                 
-                if data.characteristics:
-                    new_text.append("[Características V2]:\n" + ", ".join(str(c) for c in data.characteristics))
+                for entry in trace_entries:
+                    line = f"- [{entry['v2_id']}] {entry['desc']} | Cant: {entry['qty']} {entry['unit']}"
+                    if entry['price'] > 0:
+                        line += f" | {entry['price']}€"
+                    trace_lines.append(line)
                     
-                if data.notes:
-                    new_text.append("[Notas V2]:\n" + "\n".join(str(n) for n in data.notes))
-                    
-                final_text = "\n\n".join(new_text)
+                    if entry['notes']:
+                        trace_lines.append(f"    * Nota: {entry['notes']}")
+                    if entry['chars']:
+                        trace_lines.append(f"    * Atributos: {', '.join(entry['chars'])}")
+                        
+                trace_lines.append("=======================")
+                if data.qty > 0:
+                    trace_lines.append(f"Total Integrado V3: {data.qty}")
+                
+                final_text = "\n".join(trace_lines)
                 
                 target_cell = sheet.cell(row=row_idx, column=target_col)
                 target_cell.value = final_text

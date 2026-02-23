@@ -90,6 +90,10 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     print("\n[INFO] Alineando jerarquía de capítulos...")
     chapter_map = {}
     
+    if not boq_v2.chapters or not boq_v3.chapters:
+        print("   [INFO] Saltando alineación de capítulos (V2 o V3 no tienen capítulos definidos).")
+        return chapter_map
+    
     # Batch processing for V2 chapters
     v2_descs = [c.description for c in boq_v2.chapters]
     print(f"   Generando embeddings para {len(v2_descs)} capítulos V2...")
@@ -150,50 +154,53 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     # 2. Extracción de V3 (Maestro/Template)
     print("\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO)")
     
-    # Rutas base para templates por tecnología
+    # Rutas base para templates por tecnología estáticas
     template_dir = os.path.join("Data", "Templates", technology)
     os.makedirs(template_dir, exist_ok=True)
-    
-    v3_json_path = os.path.join(template_dir, "v3_master.json")
+    v3_json_path_tech = os.path.join(template_dir, "v3_master.json")
     v3_pdf_path_tech = os.path.join(template_dir, "v3_template.pdf")
     
-    # A. Verificar si ya existe el JSON procesado
-    if os.path.exists(v3_json_path):
-        print(f"   [CACHE] Template V3 procesado encontrado: {v3_json_path}")
+    # Determinar qué PDF y JSON de V3 vamos a usar
+    proc_path = None
+    target_json = None
+    
+    # Prioridad 1: Archivo subido explícitamente por el usuario
+    if v3_path and os.path.exists(v3_path):
+        proc_path = v3_path
+        # Buscar el .json generado junto a él (comportamiento de uploaders/wrappers)
+        target_json = v3_path.replace(".pdf", ".json").replace(".xlsx", ".json").replace(".xls", ".json")
+        print(f"   [INFO] Usando PDF V3 proporcionado por usuario: {proc_path}")
+    # Prioridad 2: Template base por tecnología
+    elif os.path.exists(v3_pdf_path_tech):
+        proc_path = v3_pdf_path_tech
+        target_json = v3_json_path_tech
+        print(f"   [INFO] Usando PDF V3 genérico de tecnología: {proc_path}")
+    else:
+        print(f"[ERROR] No se encuentra PDF de template en {v3_pdf_path_tech} ni en {v3_path}")
+        return None
+
+    boq_v3 = None
+    
+    # A. Verificar si ya existe un JSON extraído para este V3
+    if target_json and os.path.exists(target_json):
+        print(f"   [CACHE] Template V3 procesado encontrado: {target_json}")
         print("   Cargando directamente sin re-procesar PDF...")
         try:
-            with open(v3_json_path, "r", encoding="utf-8") as f:
+            with open(target_json, "r", encoding="utf-8") as f:
                 boq_v3 = BoQ.model_validate_json(f.read())
-            print(f"   [SUCCESS] Template V3 cargado ({len(boq_v3.chapters)} capítulos).")
+            print(f"   [SUCCESS] Template V3 cargado de JSON ({len(boq_v3.chapters)} capítulos).")
         except Exception as e:
-            print(f"   [ERROR] Corrupción en cache V3: {e}. Se intentará reprocesar.")
-            if os.path.exists(v3_json_path):
-                os.remove(v3_json_path) # Eliminar corrupto
+            print(f"   [ERROR] Corrupción en JSON V3: {e}. Se intentará reprocesar.")
+            os.remove(target_json)
             boq_v3 = None
-    else:
-        boq_v3 = None
 
-    # B. Si no existe cache o falló, procesar PDF
+    # B. Si no existe o falló, procesamos exhaustivamente
     if not boq_v3:
-        # Buscar PDF específico de tecnología
-        if not os.path.exists(v3_pdf_path_tech):
-             # Fallback a ruta genérica si se pasó en argumentos
-             if os.path.exists(v3_path):
-                 print(f"   [INFO] Usando PDF V3 genérico: {v3_path}")
-                 proc_path = v3_path
-             else:
-                 print(f"[ERROR] No se encuentra PDF de template en {v3_pdf_path_tech} ni en {v3_path}")
-                 return None
-        else:
-             print(f"   [INFO] Usando PDF V3 específico: {v3_pdf_path_tech}")
-             proc_path = v3_pdf_path_tech
-
-        boq_v3 = process_pdf_in_chunks(proc_path)
-        
-        # Guardar en cache para futuro uso
-        print(f"   [CACHE] Guardando resultado V3 para futuros usos en: {v3_json_path}")
-        with open(v3_json_path, "w", encoding="utf-8") as f:
-            f.write(boq_v3.model_dump_json(indent=2))
+        boq_v3 = process_pdf_in_chunks(proc_path, save_path=target_json)
+        # Si, aún pidiendo que procese, retorna algo inválido o vacío:
+        if not boq_v3:
+             print("[ERROR] Fallo estrepitoso generando o cargando BoQ V3")
+             return None
 
     # 3. Alineación jerárquica
     print("\n[3/5] ALINEACIÓN JERÁRQUICA")
@@ -202,6 +209,12 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     # 4. Indexación Vectorial de V3
     print("\n[4/5] INDEXACIÓN VECTORIAL DE V3")
     v3_flat = flatten_boq_items(boq_v3)
+    
+    if not v3_flat:
+        print("[ERROR] El Template V3 no contiene ítems válidos para mapear (0 ítems extraídos).")
+        print("   Por favor revise que el PDF V3 contenga datos en el formato correcto.")
+        return None
+        
     v3_lookup = {item['id']: item for item in v3_flat}
     
     # Batch processing V3 items

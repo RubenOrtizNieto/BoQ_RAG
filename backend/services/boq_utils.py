@@ -8,10 +8,17 @@ def merge_boq_structures(master_boq: BoQ, partial_boq: BoQ) -> BoQ:
     if not master_boq.project_name and partial_boq.project_name:
         master_boq.project_name = partial_boq.project_name
 
+    # Si por alguna razón de paginación el partial_boq viene sin capítulos 
+    # pero el LLM devolvió items sueltos u otra estructura anómala, 
+    # (aunque Pydantic lo filtrará, esto es un fallback defensivo).
+    if not partial_boq.chapters:
+        return master_boq
+
     for p_chap in partial_boq.chapters:
         m_chap = next((c for c in master_boq.chapters if c.chapter_number == p_chap.chapter_number), None)
         
         if not m_chap:
+            # Si el backend detectó un "Continuación" que coincida en nombre o en número, lo anexamos nuevo
             master_boq.chapters.append(p_chap)
         else:
             for p_sub in p_chap.subchapters:
