@@ -315,6 +315,13 @@ def find_top_k_candidates_hierarchical(
 
         final_score = combined_base_sim + chapter_bonus + spatial_score + id_bonus + rag_bonus
         
+        # Ceiling: Prevenir overconfidence puramente analítica > 1.00. 
+        # RAG históric match obtiene 1.0 absoluto. Matemáticas vectoriales top 0.99.
+        if rag_bonus > 0:
+            final_score = 1.0
+        else:
+            final_score = min(0.99, final_score)
+        
         # Obtener vecinos para la UI (si existen)
         prev_ctx = None
         if idx > 0:

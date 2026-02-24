@@ -202,8 +202,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
         {{
             "v3_item_id": "id",
             "v3_description": "La descripción original LIMPIA del candidato, sin el ID, sin la Unidad, sin scores ni etiquetas <Prev/Next>",
-            "score": 0.95,
-            "reasoning": "explicación detallada justificando el score. Si usas un precedente, explica POR QUÉ aplica a este caso."
+            "reasoning": "explicación detallada justificando la elección de este rango. Si usas un precedente, explica POR QUÉ aplica a este caso."
         }}
     ]
 }}
@@ -236,7 +235,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
                 v3_full_item=original_cand.get('item_obj') if original_cand else None, # Inyectar objeto completo
                 v3_chapter=original_cand.get('chapter', "") if original_cand else "",
                 v3_subchapter=original_cand.get('subchapter', "") if original_cand else "",
-                score=s.get('score', 0.0),
+                score=original_cand.get('score', 0.0) if original_cand else 0.0,
                 score_components=original_cand.get('components') if original_cand else None,
                 reasoning=s.get('reasoning', ''),
                 source="LLM"

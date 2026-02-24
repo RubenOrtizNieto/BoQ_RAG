@@ -259,3 +259,6 @@ dmypy.json
 
 # Pyre
 .pyre/
+
+# Tests
+backend/tests/test_output_mapping.json
