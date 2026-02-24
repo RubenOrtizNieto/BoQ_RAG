@@ -26,26 +26,17 @@ def run_pipeline_sync(job_id: str, v2_path: str, v3_path: str, technology: str):
         return
 
     try:
-        # 1. Convert to PDF if Excel
-        if v2_path.endswith(".xlsx") or v2_path.endswith(".xls"):
-            job_manager.update_progress(job_id, ProcessingStage.CONVERTING_PDF, 10, "Convirtiendo V2 Excel a PDF...")
-            v2_pdf = v2_path.replace(".xlsx", ".pdf").replace(".xls", ".pdf")
-            convert_excel_to_pdf(v2_path, v2_pdf)
-            v2_path = v2_pdf
-        
-        # Determine V3 path (use default if not provided)
+        # 1. Determinar V3 path (use default if not provided)
         if not v3_path:
              # Default V3 path based on Technology? Or just a standard one?
-             # For now, let's assume a default in Data/Standard
-             v3_path = "Data/Standard/v3.pdf" 
+             # Para la extracción en Excel, si no hay PDF, buscamos el XLS
+             v3_path = "Data/Standard/v3_template.xlsx"
              if not os.path.exists(v3_path):
-                 raise FileNotFoundError("Default V3 PDF not found and none provided.")
+                 v3_path = "Data/Standard/v3.pdf"
+                 if not os.path.exists(v3_path):
+                     raise FileNotFoundError("Default V3 PDF or Excel not found and none provided.")
 
-        elif v3_path.endswith(".xlsx") or v3_path.endswith(".xls"):
-             job_manager.update_progress(job_id, ProcessingStage.CONVERTING_PDF, 20, "Convirtiendo V3 Excel a PDF...")
-             v3_pdf = v3_path.replace(".xlsx", ".pdf").replace(".xls", ".pdf")
-             convert_excel_to_pdf(v3_path, v3_pdf)
-             v3_path = v3_pdf
+        job_manager.update_progress(job_id, ProcessingStage.CONVERTING_PDF, 10, "Validando archivos de origen...")
 
         # --- USE THE CENTRAL PIPELINE ---
         job_manager.update_progress(job_id, ProcessingStage.EXTRACTING_TEXT, 30, f"Ejecutando pipeline completo ({technology})...")

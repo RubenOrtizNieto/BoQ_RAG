@@ -81,6 +81,74 @@ Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
         print(f"Error al procesar chunk: {e}")
         return BoQ(project_name="Error en Extracción", chapters=[])
 
+def extract_boq_from_visual_json(structured_rows_json: str, previous_chapter: Optional[str] = None, previous_subchapter: Optional[str] = None) -> BoQ:
+    """
+    Extrae información de BoQ desde un JSON que contiene las filas del Excel con metadata visual
+    (negritas, sangrías). Esto reemplaza el procesamiento en texto plano del PDF.
+    """
+    prompt_examples = ""
+    if ENABLE_FEW_SHOT_PROMPTS:
+        # Podríamos tener ejemplos específicos para JSON, pero usaremos los generales si no hay
+        pass
+
+    context_injection = ""
+    if previous_chapter or previous_subchapter:
+        context_injection = f"""
+CONTEXTO PREVIO (Último capítulo procesado en el bloque anterior):
+- Capítulo Anterior: {previous_chapter or "Ninguno"}
+- Subcapítulo Anterior: {previous_subchapter or "Ninguno"}
+"""
+
+    prompt = f"""
+Eres un experto Quantity Surveyor. Extrae los datos de este fragmento de presupuesto (BoQ) a JSON estructurado.
+Recibirás un array de objetos JSON que representan filas de un Excel.
+Presta especial atención a la metadata visual (`style_hints`) para determinar la jerarquía:
+- Si `is_bold` es `true` y tiene pocos números al final (no tiene precio), probablemente es un Capítulo o Subcapítulo.
+- Usa el `indent_level` para anidar correctamente los Subcapítulos e Ítems bajo sus Capítulos correspondientes.
+
+{context_injection}
+
+REGLAS IMPORTANTES (ALINEACIÓN V2 -> V3):
+- Respeta la jerarquía dimensional: Capítulos -> Subcapítulos -> Ítems. Todos los ítems deben tener un padre.
+- Mantenimiento de Contexto: Si recibes ítems sin un título de Capítulo claro, asígnalos al Capítulo y Subcapítulo reportados en el CONTEXTO PREVIO.
+- Ignorar Filas Descriptivas: Ignora cabeceras de tabla repetitivas (como "Item, Descripción, Cantidad, Precio") y filas vacías o nulas.
+- Arrays Desordenados: Los valores de `text_content` pueden tener la descripción principal en el índice 1, 2, o 3 y no siempre en el 0 (dependiendo de columnas vacías o jerarquías tabulares). Explora en el array.
+- Valores Ocultos: A veces el ID o el Código de ítem está en un índice separado de la descripción general, extráelo si tiene sentido.
+- Normalización de Unidades: ESTRICTAMENTE convierte las unidades a los estándares del catálogo V3:
+  * "ud", "und", "unidad", "pieza", "pza" -> Convertir a "Each"
+  * "ml", "metro lineal", "m." -> Convertir a "m"
+  * "pa" -> Convertir a "Sum"
+  * Dimensiones puras: "m2", "m3", "kg", "t", "h" (Mantener idénticas)
+- Fusión Bidimensional: Si el ítem V2 tiene una dimensión crítica (ej. 15mm), INCLÚYELA EN LA `description`.
+- Extrae características en la lista `characteristics`.
+
+ESQUEMA JSON ESPERADO:
+{json.dumps(BoQ.model_json_schema(), indent=2)}
+
+FILAS DEL EXCEL A PROCESAR (JSON):
+{structured_rows_json}
+
+Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
+"""
+    
+    try:
+        response = client.chat.completions.create(
+            model=get_model_deployment("extraction"),
+            messages=[
+                {"role": "system", "content": "Eres un asistente que devuelve únicamente JSON válido."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.0,
+            response_format={"type": "json_object"}
+        )
+        
+        data = json.loads(response.choices[0].message.content)
+        return BoQ.model_validate(data)
+    
+    except Exception as e:
+        print(f"Error al procesar JSON visual chunk: {e}")
+        return BoQ(project_name="Error en Extracción a partir de Excel", chapters=[])
+
 def compress_candidate_info(c: dict) -> str:
     """Helper to compress candidate string representation."""
     desc = c['desc']
