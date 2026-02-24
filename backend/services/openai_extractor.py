@@ -18,22 +18,32 @@ client = AzureOpenAI(
     azure_endpoint=AZURE_OPENAI_ENDPOINT
 )
 
-def extract_partial_boq(text_chunk: str) -> BoQ:
+def extract_partial_boq(text_chunk: str, previous_chapter: Optional[str] = None, previous_subchapter: Optional[str] = None) -> BoQ:
     """
     Extrae información de BoQ de un fragmento de texto usando Azure OpenAI.
+    Mantiene el contexto si se proveen el capítulo y subcapítulo del chunk anterior.
     """
     prompt_examples = ""
     if ENABLE_FEW_SHOT_PROMPTS:
         prompt_examples = f"\nEJEMPLOS DE EXTRACCIÓN:\n{EXTRACTION_FEW_SHOT_EXAMPLES}\n"
 
+    context_injection = ""
+    if previous_chapter or previous_subchapter:
+        context_injection = f"""
+CONTEXTO PREVIO (Último capítulo procesado en el bloque anterior):
+- Capítulo Anterior: {previous_chapter or "Ninguno"}
+- Subcapítulo Anterior: {previous_subchapter or "Ninguno"}
+"""
+
     prompt = f"""
 Eres un experto Quantity Surveyor. Extrae los datos de este fragmento de presupuesto (BoQ) a JSON estructurado.
 
+{context_injection}
 {prompt_examples}
 
 REGLAS IMPORTANTES (ALINEACIÓN V2 -> V3):
 - Respeta la jerarquía dimensional: Capítulos -> Subcapítulos -> Ítems. Todos los ítems deben tener un padre.
-  * **Excepción de Páginas Cortadas**: Si la página actual contiene ítems ("1.1.2 - Tornillo") pero el título del Capítulo quedó en la página anterior, **NO LOS OMITAS**. Estructúralos bajo un Capítulo llamado "Continuación" y un Subcapítulo "Continuación". JAMÁS entregues ítems huérfanos fuera del array `chapters`.
+- **Mantenimiento de Contexto / Páginas Cortadas:** Si el fragmento de texto comienza directamente con ítems sin un título de Capítulo explícito o evidente, ESTOS ÍTEMS DEBEN ASIGNARSE EXACTAMENTE al Capítulo y Subcapítulo reportados en el CONTEXTO PREVIO. JAMÁS inventes "Continuación" ni omitas ítems. Si no hay contexto previo, agrúpalos como puedas.
 - **Ignorar Páginas Descriptivas**: Es muy común que las primeras páginas del PDF contengan carátulas, textos legales, introducciones o resúmenes globales sin ítems accionables. Si detectas que el texto actual NO contiene partidas presupuestarias reales, devuelve un JSON con la lista de `chapters` vacía ([]). NO inventes ítems basándote en la introducción.
 - **Normalización de Unidades**: ESTRICTAMENTE convierte las unidades a los estándares del catálogo V3:
   * "ud", "und", "unidad", "pieza", "pza" -> Convertir a "Each"

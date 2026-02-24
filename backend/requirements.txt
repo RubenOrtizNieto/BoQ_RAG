@@ -17,3 +17,4 @@ SQLAlchemy==2.0.38
 rank-bm25==0.2.2
 
 msoffcrypto-tool==5.4.2
+aspose-cells

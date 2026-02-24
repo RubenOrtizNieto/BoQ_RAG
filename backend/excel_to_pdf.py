@@ -1,28 +1,29 @@
-# excel_to_pdf.py
 import os
 import sys
 import time
 import platform
 import subprocess
 
+# Para Windows
+try:
+    import win32com.client
+    import pythoncom
+except ImportError:
+    win32com = None
+
+# Para multiplataforma (Aspose)
+try:
+    from aspose.cells import Workbook, PdfSaveOptions, PageOrientationType
+except ImportError:
+    Workbook = None
+
 def convert_excel_to_pdf(input_excel_path, output_pdf_path, enable_validation=True):
     """
     Convierte un archivo Excel a PDF de manera robusta y multiplataforma.
-    - Windows: Usa COM (Excel.Application)
-    - Linux: Usa LibreOffice (soffice)
-    
-    Args:
-        input_excel_path: Ruta al archivo Excel de entrada
-        output_pdf_path: Ruta donde guardar el PDF
-        enable_validation: Si True, valida la conversión y reporta métricas
-        
-    Returns:
-        dict con:
-        - success: bool
-        - pdf_path: ruta al PDF generado
-        - validation: resultado de validación (si está habilitada)
+    - Intenta usar Aspose.Cells primero (multiplataforma, rápido)
+    - Falla gracefully a win32com (Excel COM) en Windows
+    - Fallback a LibreOffice en Linux (legado)
     """
-    # Rutas absolutas
     abs_input = os.path.abspath(input_excel_path)
     abs_output = os.path.abspath(output_pdf_path)
 
@@ -30,20 +31,40 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path, enable_validation=Tr
         print(f"❌ Error: No se encuentra el archivo: {abs_input}")
         return {'success': False, 'error': 'File not found'}
 
-    current_os = platform.system()
-    
     success = False
-    if current_os == "Windows":
-        success = _convert_windows(abs_input, abs_output)
-    elif current_os == "Linux":
-        success = _convert_linux(abs_input, abs_output)
-    else:
-        print(f"❌ SO no soportado para conversión directa: {current_os}")
-        return {'success': False, 'error': f'Unsupported OS: {current_os}'}
     
-    result = {'success': success, 'pdf_path': abs_output if success else None}
-    
-    # Validación post-conversión (solo si la conversión fue exitosa)
+    # 1. Intentar Aspose primero (Recomendado)
+    print(f"🔄 Intentando conversión con Aspose.Cells para: {os.path.basename(abs_input)}...")
+    try:
+        success = _convert_aspose(abs_input, abs_output)
+    except Exception as e:
+        print(f"⚠️ Falló Aspose.Cells: {e}")
+        success = False
+
+    # 2. Si Aspose falla y estamos en Windows, usar Excel COM
+    if not success and platform.system() == "Windows":
+        print("🔄 Intentando conversión con Excel COM (Windows)...")
+        try:
+            success = _convert_windows_com(abs_input, abs_output)
+        except Exception as e:
+            print(f"❌ Falló Excel COM: {e}")
+            success = False
+            
+    # 3. Fallback a LibreOffice (Solo Linux)
+    if not success and platform.system() == "Linux":
+        print("🔄 Intentando conversión con LibreOffice (Linux)...")
+        try:
+            success = _convert_linux(abs_input, abs_output)
+        except Exception as e:
+            print(f"❌ Falló Libreoffice: {e}")
+            success = False
+
+    if not success:
+         return {'success': False, 'error': 'No available conversion engine succeeded.'}
+
+    result = {'success': success, 'pdf_path': abs_output}
+
+    # Validación post-conversión
     if success and enable_validation and os.path.exists(abs_output):
         try:
             from services.pdf_validator import validate_conversion
@@ -51,198 +72,167 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path, enable_validation=Tr
             validation = validate_conversion(abs_input, abs_output)
             result['validation'] = validation
             
-            # Mostrar reporte
             print(validation['report'])
-            
             if not validation['is_valid']:
                 print("\n⚠️ ADVERTENCIA: La validación detectó problemas.")
                 print("   El PDF fue generado pero puede tener pérdida de datos.")
         except Exception as e:
             print(f"\n⚠️ No se pudo completar la validación: {e}")
             result['validation'] = {'error': str(e)}
-    
+
     return result
 
-def _assess_sheet_content(sheet):
-    """
-    Analiza el contenido de una hoja para determinar la estrategia de paginación óptima.
+
+def _convert_aspose(abs_input, abs_output):
+    """Versión multiplataforma usando Aspose.Cells"""
+    if Workbook is None:
+        raise ImportError("Aspose.Cells no está instalado. Usa: pip install aspose-cells")
+   
+    workbook = Workbook(abs_input)
+
+    for i in range(workbook.getWorksheets().getCount()):
+        sheet = workbook.getWorksheets().get(i)
+
+        # Desocultar TODAS las filas y columnas
+        cells_collection = sheet.getCells()
+       
+        # Limpiar filas y columnas vacías para reducir la altura de la página final si hay suciedad
+        cells_collection.deleteBlankRows()
+        cells_collection.deleteBlankColumns()
+       
+        max_data_row = cells_collection.getMaxDataRow()
+        max_data_col = cells_collection.getMaxDataColumn()
+       
+        # Desocultar filas
+        for r in range(max_data_row + 1):
+            row = cells_collection.getRows().get(r)
+            if row is not None:
+                row.setHidden(False)
+       
+        # Desocultar columnas
+        for c in range(max_data_col + 1):
+            col = cells_collection.getColumns().get(c)
+            if col is not None:
+                col.setHidden(False)
+
+        # Configuración de página
+        page_setup = sheet.getPageSetup()
+       
+        # Eliminar área de impresión
+        page_setup.setPrintArea("")
+       
+        # Configurar ajuste de página
+        page_setup.setZoom(100)
+        page_setup.setFitToPagesWide(1)
+        page_setup.setFitToPagesTall(1) # Estrictamente 1 página de alto
+        page_setup.setCenterHorizontally(True)
+        page_setup.setCenterVertically(False)
+        page_setup.setOrientation(PageOrientationType.PORTRAIT)
+
+    # Opciones de guardado PDF
+    options = PdfSaveOptions()
+    options.setAllColumnsInOnePagePerSheet(True)
+    options.setOnePagePerSheet(False)
+
+    workbook.save(abs_output, options)
+    print(f"✅ Conversión completada (Aspose): {abs_output}")
+    return True
+
+
+def _convert_windows_com(abs_input, abs_output):
+    """Versión Windows usando win32com (Excel COM)"""
+    if win32com is None:
+        raise ImportError("pywin32 no está instalado. Usa: pip install pywin32")
+
+    # Inicializar contexto COM para entornos multi-hilo
+    pythoncom.CoInitialize()
     
-    Returns:
-        dict con:
-        - row_count: número de filas con contenido
-        - col_count: número de columnas con contenido
-        - strategy: 'single_page', 'natural_pagination', o 'multi_page'
-        - reason: explicación de la estrategia elegida
-    """
+    excel = win32com.client.DispatchEx("Excel.Application")
+    excel.Visible = False
+    excel.DisplayAlerts = False
+    excel.ScreenUpdating = False
+
+    wb = None
     try:
-        used_range = sheet.UsedRange
-        row_count = used_range.Rows.Count
-        col_count = used_range.Columns.Count
-        
-        # Estrategia basada en tamaño
-        if row_count <= 50 and col_count <= 15:
-            # BoQ pequeño: fit to page es seguro
-            strategy = 'single_page'
-            reason = f'Contenido pequeño ({row_count} filas, {col_count} cols) - fitting to single page'
-        elif row_count <= 200:
-            # BoQ mediano: permitir paginación natural con ancho fijo
-            strategy = 'natural_pagination'
-            reason = f'Contenido mediano ({row_count} filas) - natural pagination with fixed width'
-        else:
-            # BoQ grande: múltiples páginas con zoom 100%
-            strategy = 'multi_page'
-            reason = f'Contenido grande ({row_count} filas) - multi-page with readable font'
-        
-        return {
-            'row_count': row_count,
-            'col_count': col_count,
-            'strategy': strategy,
-            'reason': reason
-        }
-    except Exception as e:
-        print(f"   ⚠️ Error al analizar contenido: {e}")
-        # Fallback seguro: natural pagination
-        return {
-            'row_count': 0,
-            'col_count': 0,
-            'strategy': 'natural_pagination',
-            'reason': 'Error en análisis - usando estrategia segura'
-        }
+        wb = excel.Workbooks.Open(abs_input)
 
-def _convert_windows(abs_input, abs_output):
-    import win32com.client
-    import pythoncom
+        for ws in wb.Sheets:
+            # Desocultar TODAS las filas y columnas
+            ws.Cells.EntireRow.Hidden = False
+            ws.Cells.EntireColumn.Hidden = False
 
-    excel = None
-    workbook = None
-    
-    try:
-        # Inicializar contexto COM (necesario si se corre en hilos o entornos complejos)
-        pythoncom.CoInitialize()
-        
-        print(f"🔄 [Windows] Iniciando Excel (Instancia Fresca) para: {os.path.basename(abs_input)}...")
-        # DispatchEx FUERZA una nueva instancia de Excel, ignorando las que estén colgadas
-        excel = win32com.client.DispatchEx("Excel.Application")
-        excel.Visible = False
-        excel.DisplayAlerts = False
-        excel.ScreenUpdating = False # Mejora rendimiento y estabilidad
+            # Eliminar área de impresión
+            ws.PageSetup.PrintArea = ""
 
-        workbook = excel.Workbooks.Open(abs_input)
-        
-        print("   🔓 Ajustando formato y visibilidad...")
-        
-        for sheet in workbook.Sheets:
-            sheet.Visible = -1 # xlSheetVisible
-            sheet.Activate()
+            # IMPORTANTE: Primero resetear Zoom para poder usar FitToPages
+            ws.PageSetup.Zoom = False
             
-            # Desocultar todo
-            used_range = sheet.UsedRange
-            used_range.Columns.Hidden = False
-            used_range.Rows.Hidden = False
+            # Ahora configurar FitToPages
+            ws.PageSetup.FitToPagesWide = 1
+            ws.PageSetup.FitToPagesTall = 1 # Estrictamente 1 página de alto
             
-            # MEJORA: Analizar contenido para estrategia adaptativa
-            content_info = _assess_sheet_content(sheet)
-            print(f"   📊 Hoja '{sheet.Name}': {content_info['reason']}")
-            
-            # Aplicar estrategia de paginación adaptativa
-            if content_info['strategy'] == 'single_page':
-                # Estrategia 1: Fit to single page (solo para BoQs pequeños)
-                sheet.PageSetup.Zoom = False
-                sheet.PageSetup.FitToPagesWide = 1
-                sheet.PageSetup.FitToPagesTall = 1
-                print(f"      ✓ Aplicando: Fit to single page")
-                
-            elif content_info['strategy'] == 'natural_pagination':
-                # Estrategia 2: Paginación natural con ancho fijo (BoQs medianos)
-                sheet.PageSetup.Zoom = 85  # Zoom reducido pero legible
-                sheet.PageSetup.FitToPagesWide = 1  # Ancho fijo en 1 página
-                sheet.PageSetup.FitToPagesTall = False  # ALTURA LIBRE - permite múltiples páginas
-                print(f"      ✓ Aplicando: Natural pagination (85% zoom, width=1 page, height=auto)")
-                
-            else:  # multi_page
-                # Estrategia 3: Múltiples páginas con zoom 100% (BoQs grandes)
-                sheet.PageSetup.Zoom = 100  # Zoom normal - fuente legible
-                sheet.PageSetup.FitToPagesWide = False  # Sin forzar ancho
-                sheet.PageSetup.FitToPagesTall = False  # Sin forzar altura
-                print(f"      ✓ Aplicando: Multi-page natural (100% zoom, no fitting)")
-            
-            # Márgenes optimizados para mejor aprovechamiento
-            margin = excel.InchesToPoints(0.3)  # Aumentado ligeramente para seguridad
-            sheet.PageSetup.LeftMargin = margin
-            sheet.PageSetup.RightMargin = margin
-            sheet.PageSetup.TopMargin = excel.InchesToPoints(0.4)
-            sheet.PageSetup.BottomMargin = excel.InchesToPoints(0.4)
+            # Otras configuraciones
+            ws.PageSetup.CenterHorizontally = True
+            ws.PageSetup.CenterVertically = False
+            ws.PageSetup.Orientation = 1  # 1 = Portrait
 
-        print("   📄 Exportando a PDF...")
-        # Borrar PDF previo si existe para evitar conflictos de escritura
         if os.path.exists(abs_output):
             os.remove(abs_output)
             
-        workbook.ExportAsFixedFormat(0, abs_output)
-        print(f"✅ Conversión completada: {abs_output}")
-        return True  # Éxito
+        # Exportar a PDF (0 = xlTypePDF)
+        wb.ExportAsFixedFormat(
+            Type=0,
+            Filename=abs_output,
+            Quality=0,                   # xlQualityStandard
+            IncludeDocProperties=True,
+            IgnorePrintAreas=True,       # Ignorar áreas de impresión definidas
+            OpenAfterPublish=False
+        )
+
+        print(f"✅ Conversión completada (COM): {abs_output}")
+        return True
 
     except Exception as e:
-        print(f"❌ Error CRÍTICO durante la conversión Windows: {e}")
-        # Intentar imprimir traceback si es un error COM
+        print(f"❌ Error CRÍTICO durante la conversión COM: {e}")
         import traceback
         traceback.print_exc()
-        return False  # Fallo
-        
+        raise
+
     finally:
-        # Limpieza agresiva de recursos
-        print("   🧹 Limpiando recursos de Excel...")
-        try:
-            if workbook:
-                workbook.Close(SaveChanges=False)
-        except: pass
+        if wb is not None:
+            wb.Close(SaveChanges=False)
+        excel.Quit()
         
-        try:
-            if excel:
-                excel.Quit()
-                del excel # Liberar referencia COM
-        except: pass
-        
+        # Eliminar referencias explícitamente y uninitialize
+        del excel
         pythoncom.CoUninitialize()
-        # Pequeña pausa para dejar que Windows mate el proceso
         time.sleep(1)
 
+
 def _convert_linux(abs_input, abs_output):
+    """Versión Linux usando LibreOffice (Fallback legacy)"""
     print(f"🔄 [Linux] Iniciando LibreOffice para: {os.path.basename(abs_input)}...")
-    
-    # Directorio de salida (LibreOffice escribe en el dir especificado)
     output_dir = os.path.dirname(abs_output)
-    
-    # Comando soffice (headless)
-    # --convert-to pdf --outdir <dir> <input_file>
     cmd = [
         "libreoffice", "--headless", "--convert-to", "pdf",
-        "--outdir", output_dir,
-        abs_input
+        "--outdir", output_dir, abs_input
     ]
-    
     try:
-        # Borrar PDF previo si existe
-        if os.path.exists(abs_output):
-            os.remove(abs_output)
-
+        if os.path.exists(abs_output): os.remove(abs_output)
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
         print("   📄 Salida LibreOffice:", result.stdout.decode())
         
-        # LibreOffice guarda con el mismo nombre base.
-        # Si el usuario pidió otro nombre, hay que renombrar
         base_name = os.path.splitext(os.path.basename(abs_input))[0] + ".pdf"
         created_pdf = os.path.join(output_dir, base_name)
-        
         if created_pdf != abs_output and os.path.exists(created_pdf):
              os.rename(created_pdf, abs_output)
-             
-        if os.path.exists(abs_output):
-            print(f"✅ Conversión completada: {abs_output}")
-            return True  # Éxito
+        
+        if os.path.exists(abs_output): 
+             print(f"✅ Conversión completada (LibreOffice): {abs_output}")
+             return True
         else:
-            print(f"❌ Error: No se generó el PDF en la ruta esperada: {abs_output}")
-            return False  # Fallo
+             print(f"❌ Error: No se generó el PDF en la ruta esperada: {abs_output}")
+             return False
 
     except subprocess.CalledProcessError as e:
          print(f"❌ Error ejecutando LibreOffice: {e.stderr.decode()}")
@@ -252,23 +242,21 @@ def _convert_linux(abs_input, abs_output):
          return False
 
 if __name__ == "__main__":
-    # Archivos Harcoded por el usuario
-    input_file_v2 = "Data/Legacy/v2.xlsx" # Ejemplo genérico para testing
-    output_file_v2 = "Data/Legacy/v2.pdf"
+    # Test genérico
+    input_file = "Data/Legacy/v2.xlsx"
+    output_file = "Data/Legacy/v2.pdf"
     
-    # Crear directorio pdf si no existe
-    os.makedirs(os.path.dirname(output_file_v2), exist_ok=True)
+    os.makedirs(os.path.dirname(output_file), exist_ok=True)
 
     print("--- INICIO DE CONVERSIÓN ---")
-    result = convert_excel_to_pdf(input_file_v2, output_file_v2, enable_validation=True)
+    result = convert_excel_to_pdf(input_file, output_file, enable_validation=True)
     
     print("\n--- RESULTADO ---")
-    if result['success']:
+    if result.get('success'):
         print("✅ Conversión exitosa")
         if 'validation' in result and result['validation'].get('is_valid'):
-            print(f"✅ Validación: OK ({result['validation']['data_loss_percentage']:.1f}% pérdida)")
+            print(f"✅ Validación: OK ({result['validation'].get('data_loss_percentage', 0):.1f}% pérdida)")
         elif 'validation' in result:
             print(f"⚠️ Validación: PROBLEMAS DETECTADOS")
     else:
         print("❌ Conversión falló")
-

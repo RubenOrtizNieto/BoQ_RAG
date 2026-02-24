@@ -17,13 +17,15 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # Instancia global del feedback
 feedback_manager = FeedbackManager()
 
-def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2, save_path: str = None) -> BoQ:
+def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 150, overlap: int = 30, save_path: str = None) -> BoQ:
     """
-    Procesa un PDF en chunks y extrae la información de BoQ usando Azure OpenAI.
+    Procesa un PDF extrayendo todo el texto y dividiéndolo en fragmentos (líneas) con solapamiento,
+    manteniendo el contexto entre fragmentos.
     
     Args:
         pdf_path: Ruta al archivo PDF
-        chunk_size: Número de páginas por chunk
+        chunk_size: Número de líneas de texto por chunk
+        overlap: Número de líneas a solapar entre chunks
         save_path: Ruta completa para guardar el JSON resultante
     
     Returns:
@@ -31,40 +33,86 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 2, save_path: str = N
     """
     full_boq = BoQ(project_name="Extracción Incremental", chapters=[])
     
-    print(f"\n[INFO] Procesando PDF: {pdf_path}")
+    print(f"\n[INFO] Procesando PDF por líneas (Chunk Size: {chunk_size}, Overlap: {overlap}): {pdf_path}")
     
-    with pdfplumber.open(pdf_path) as pdf:
-        total_pages = len(pdf.pages)
-        print(f"   Total de páginas: {total_pages}")
-        
-        for i in range(0, total_pages, chunk_size):
-            chunk_text = ""
+    all_text_lines = []
+    
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            total_pages = len(pdf.pages)
+            print(f"   [INFO] Extrayendo texto de {total_pages} páginas...")
             
-            for j in range(i, min(i + chunk_size, total_pages)):
-                page = pdf.pages[j]
+            for page in pdf.pages:
+                # Extraer texto principal
+                text = page.extract_text()
+                if text:
+                    all_text_lines.extend(text.splitlines())
                 
-                # Extraer texto
-                text = page.extract_text() or ""
-                
-                # Extraer tablas
+                # Extraer tablas adicionales no capturadas bien por extract_text
                 tables = page.extract_tables()
-                table_text = ""
                 if tables:
                     for table in tables:
                         for row in table:
                             if row:
-                                table_text += " | ".join([str(c) for c in row if c]) + "\n"
+                                # Filtrar posibles Nones en celdas
+                                cols = [str(c).replace('\n', ' ') for c in row if c is not None]
+                                if cols:
+                                    all_text_lines.append(" | ".join(cols))
+    except Exception as e:
+        print(f"   [ERROR CRITICO] Fallo al abrir o leer el PDF con pdfplumber: {e}")
+        raise
+        
+    total_lines = len(all_text_lines)
+    print(f"   [INFO] Texto total extraído: {total_lines} líneas.")
+    
+    if total_lines == 0:
+        print("   [WARN] El PDF parece estar vacío o es una imagen sin texto OCR.")
+        return full_boq
+
+    # Limpieza básica de líneas vacías extremas para optimizar tokens
+    lines = [line.strip() for line in all_text_lines if line.strip()]
+    total_lines = len(lines)
+    print(f"   [INFO] Líneas útiles tras limpieza: {total_lines}.")
+
+    # Estado de contexto continuo
+    last_chapter = None
+    last_subchapter = None
+    
+    i = 0
+    chunk_idx = 1
+    
+    while i < total_lines:
+        end = min(i + chunk_size, total_lines)
+        chunk_lines = lines[i:end]
+        chunk_text = "\n".join(chunk_lines)
+        
+        print(f"   [INFO] Bloque {chunk_idx}: Líneas {i} a {end} (Enviando al LLM...)")
+        
+        partial_boq = extract_partial_boq(
+            chunk_text,
+            previous_chapter=last_chapter,
+            previous_subchapter=last_subchapter
+        )
+        
+        # PROCESAMIENTO DE VARIANTES (SUFFIXES)
+        from services.boq_utils import process_suffix_variants
+        partial_boq = process_suffix_variants(partial_boq)
+        
+        # Actualizar memoria de contexto
+        if partial_boq.chapters:
+            last_chapter = partial_boq.chapters[-1].description
+            if partial_boq.chapters[-1].subchapters:
+                last_subchapter = partial_boq.chapters[-1].subchapters[-1].description
+            else:
+                last_subchapter = None
                 
-                chunk_text += f"\n--- Página {j+1} ---\n{text}\n{table_text}"
+        full_boq = merge_boq_structures(full_boq, partial_boq)
+        
+        if end >= total_lines:
+            break
             
-            print(f"   [INFO] Procesando páginas {i+1} a {min(i+chunk_size, total_pages)}...")
-            partial_boq = extract_partial_boq(chunk_text)
-            
-            # PROCESAMIENTO DE VARIANTES (SUFFIXES)
-            from services.boq_utils import process_suffix_variants
-            partial_boq = process_suffix_variants(partial_boq)
-            
-            full_boq = merge_boq_structures(full_boq, partial_boq)
+        i += (chunk_size - overlap)
+        chunk_idx += 1
     
     # Guardar el BoQ extraído
     if save_path:
