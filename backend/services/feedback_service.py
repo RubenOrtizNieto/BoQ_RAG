@@ -40,7 +40,8 @@ class FeedbackManager:
         v3_id: str, 
         v3_desc: str, 
         comment: str,
-        resolution: str = "correct"
+        resolution: str = "correct",
+        v2_id: Optional[str] = None
     ):
         """Registra una corrección humana detallada."""
         # Validar tipo de resolución
@@ -52,6 +53,7 @@ class FeedbackManager:
         embedding = get_embedding(v2_text)
         new_case = FeedbackCase(
             id=f"fb_{len(self.db.cases)}",
+            v2_source_id=v2_id,
             v2_source_text=v2_text,
             v2_embedding=embedding,
             correct_v3_id=v3_id,

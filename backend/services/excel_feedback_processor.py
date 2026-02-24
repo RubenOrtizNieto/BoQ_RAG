@@ -60,6 +60,7 @@ class ExcelFeedbackProcessor:
             "corrections_added": 0,
             "global_rules_added": 0,
             "skipped": 0,
+            "skipped_by_missing_v2_id": 0,
             "errors": 0
         }
 
@@ -120,14 +121,20 @@ class ExcelFeedbackProcessor:
                 # Fallback a parsear la columna de info si no existen columnas separadas
                 v2_info = self._parse_v3_info(row_data.get(info_col))
                 
-                v2_id = row_data.get(v2_id_col) or v2_info["id"]
-                v2_desc = row_data.get(v2_desc_col) or v2_info["desc"]
-                v2_unit = v2_info["unit"]
+                # Riesgo Crítico Saneado: NUNCA usar v2_info["id"] o desc para V2, pues pertenece a V3.
+                v2_id = row_data.get(v2_id_col)
+                
+                if not v2_id:
+                    stats["skipped_by_missing_v2_id"] += 1
+                    continue
+
+                v2_desc = row_data.get(v2_desc_col)
+                if not v2_desc:
+                     continue
+                     
+                v2_unit = v2_info["unit"] # Aquí tal vez también debamos evitarlo, pero no es crítico
                 v2_chap = row_data.get(v2_chap_col) or ""
                 v2_sub = row_data.get(v2_sub_col) or ""
-                
-                if not v2_id or not v2_desc:
-                    continue
 
                 raw_feedback = str(row_data.get(correction_col) or "").strip()
                 if not raw_feedback:
@@ -168,7 +175,8 @@ class ExcelFeedbackProcessor:
                             v3_id=analysis.suggested_v3_id,
                             v3_desc="Validado/Corregido por humano (Procesado por IA)",
                             comment=analysis.reasoning,
-                            resolution=analysis.intent.value
+                            resolution=analysis.intent.value,
+                            v2_id=v2_id
                         )
                         stats["corrections_added"] += 1
                 

@@ -324,7 +324,8 @@ async def submit_feedback(
                              v3_id=correction.selected_v3_id,
                              v3_desc="Validado por el usuario en Interfaz React",
                              comment=correction.comment or "Sin comentario.",
-                             resolution="validate" if not correction.custom_v3_id else "correct"
+                             resolution="validate" if not correction.custom_v3_id else "correct",
+                             v2_id=matched_item.v2_item_id
                          )
         except Exception as e:
             print(f"[ERROR] No se pudo integrar feedback al RAG: {e}")

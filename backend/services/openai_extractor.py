@@ -237,6 +237,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
                 v3_chapter=original_cand.get('chapter', "") if original_cand else "",
                 v3_subchapter=original_cand.get('subchapter', "") if original_cand else "",
                 score=s.get('score', 0.0),
+                score_components=original_cand.get('components') if original_cand else None,
                 reasoning=s.get('reasoning', ''),
                 source="LLM"
             )

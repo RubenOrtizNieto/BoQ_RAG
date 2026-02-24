@@ -66,6 +66,7 @@ class GlobalFeedbackRule(BaseModel):
 
 class FeedbackCase(BaseModel):
     id: str
+    v2_source_id: Optional[str] = None
     v2_source_text: str = Field(description="Texto completo usado para el embedding origen")
     v2_embedding: List[float]
     correct_v3_id: str
@@ -87,6 +88,7 @@ class MatchSuggestion(BaseModel):
     v3_chapter: Optional[str] = ""
     v3_subchapter: Optional[str] = ""
     score: float
+    score_components: Optional[dict] = None  # Desglose del score multi-señal
     reasoning: str
     source: str = "LLM" # LLM, Historical, Rule
     # Contexto Espacial (Vecinos)

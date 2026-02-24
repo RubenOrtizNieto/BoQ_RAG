@@ -203,13 +203,13 @@ export function JobHierarchy({ mappings, selectedItemId, statuses = {}, currentM
 }
 
 function StatusIcon({ mapping, status }: { mapping: ItemMapping, status?: string }) {
-    if (status === 'confirmed') return <CheckCircle className="h-4 w-4 text-green-500 shrink-0" title="Revisado / Confirmado" />;
-    if (status === 'custom') return <CheckCircle className="h-4 w-4 text-blue-500 shrink-0" title="Revisado / Manual" />;
+    if (status === 'confirmed') return <span title="Revisado / Confirmado"><CheckCircle className="h-4 w-4 text-green-500 shrink-0" /></span>;
+    if (status === 'custom') return <span title="Revisado / Manual"><CheckCircle className="h-4 w-4 text-blue-500 shrink-0" /></span>;
 
     // Check confidence of top match for pending state
     const topScore = mapping.top_5_suggestions?.[0]?.score || 0;
 
-    if (topScore > 0.85) return <HelpCircle className="h-4 w-4 text-slate-300 shrink-0" title="Pendiente (Alta Confianza)" />;
-    if (topScore > 0.6) return <HelpCircle className="h-4 w-4 text-yellow-500/50 shrink-0" title="Pendiente (Confianza Media)" />;
-    return <AlertCircle className="h-4 w-4 text-red-500/50 shrink-0" title="Pendiente (Baja Confianza)" />;
+    if (topScore > 0.85) return <span title="Pendiente (Alta Confianza)"><HelpCircle className="h-4 w-4 text-slate-300 shrink-0" /></span>;
+    if (topScore > 0.6) return <span title="Pendiente (Confianza Media)"><HelpCircle className="h-4 w-4 text-yellow-500/50 shrink-0" /></span>;
+    return <span title="Pendiente (Baja Confianza)"><AlertCircle className="h-4 w-4 text-red-500/50 shrink-0" /></span>;
 }

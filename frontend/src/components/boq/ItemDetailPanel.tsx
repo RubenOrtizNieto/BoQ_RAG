@@ -8,8 +8,14 @@ import { Button } from '@/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
-import { Check, ArrowRight, CornerDownRight } from 'lucide-react';
+import { Check, ArrowRight, CornerDownRight, Info } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface ItemDetailPanelProps {
     mapping: ItemMapping;
@@ -123,6 +129,57 @@ function SuggestionCard({ suggestion, isSelected }: { suggestion: MatchSuggestio
                                 {suggestion.v3_subchapter}
                             </Badge>
                         )}
+                    </div>
+                )}
+
+                {/* Multi-Signal Score Breakdown */}
+                {suggestion.score_components && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                        <TooltipProvider>
+                            {suggestion.score_components.rag_bonus > 0 && (
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-purple-100 text-purple-800 border-none cursor-help">
+                                            🌟 Precedente (+{suggestion.score_components.rag_bonus.toFixed(2)})
+                                        </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent><p>Basado en el historial de mapeos (Feedback)</p></TooltipContent>
+                                </Tooltip>
+                            )}
+
+                            {suggestion.score_components.id_bonus > 0 && (
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-emerald-100 text-emerald-800 border-none cursor-help">
+                                            ID Afín (+{suggestion.score_components.id_bonus.toFixed(2)})
+                                        </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent><p>Similitud estructural del código de ítem</p></TooltipContent>
+                                </Tooltip>
+                            )}
+
+                            {suggestion.score_components.spatial_boost > 0 && (
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Badge variant="secondary" className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-800 border-none cursor-help">
+                                            Vecinos (+{suggestion.score_components.spatial_boost.toFixed(2)})
+                                        </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent><p>Comparación espacial cruzada entre V2 y V3</p></TooltipContent>
+                                </Tooltip>
+                            )}
+
+                            {suggestion.score_components.unit_penalty > 0 && (
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <Badge variant="destructive" className="text-[10px] px-1.5 py-0 cursor-help">
+                                            Unidad Rara (-{suggestion.score_components.unit_penalty.toFixed(2)})
+                                        </Badge>
+                                    </TooltipTrigger>
+                                    <TooltipContent><p>Penalización por discordancia de magnitudes</p></TooltipContent>
+                                </Tooltip>
+                            )}
+                        </TooltipProvider>
                     </div>
                 )}
 

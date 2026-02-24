@@ -295,11 +295,32 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         
         # B. Consultar Memoria de Feedback (Múltiples casos)
         precedents = feedback_manager.find_similar_cases(v2_item['text_for_embedding'], threshold=0.82, top_k=3)
+        rag_ids = [p.correct_v3_id for p in precedents] if precedents else []
         
         if precedents:
             print(f"   [INFO] {len(precedents)} precedentes encontrados para {v2_item['id']}")
+            
+        # Preparar contexto V2 (Pilar 3)
+        v2_neighbors = []
+        if idx > 0:
+            prev_v2 = v2_flat[idx-1]
+            if prev_v2['chapter_desc'] == v2_item['chapter_desc']:
+                v2_neighbors.append({"embedding": v2_embs[idx-1], "id": prev_v2['id']})
+            else:
+                v2_neighbors.append(None)
+        else:
+            v2_neighbors.append(None)
+            
+        if idx < len(v2_flat) - 1:
+            next_v2 = v2_flat[idx+1]
+            if next_v2['chapter_desc'] == v2_item['chapter_desc']:
+                v2_neighbors.append({"embedding": v2_embs[idx+1], "id": next_v2['id']})
+            else:
+                v2_neighbors.append(None)
+        else:
+            v2_neighbors.append(None)
         
-        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido
+        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido (Multi-Señal)
         candidates = find_top_k_candidates_hierarchical(
             query_text=v2_item['text_for_embedding'],
             query_vec=v2_vec,
@@ -308,18 +329,57 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
             chapter_mapping=chapter_mapping,
             v3_bm25_corpus=v3_bm25_corpus,
             bm25_weight=0.3,
-            k=5
+            k=5,
+            query_id=str(v2_item['id']),
+            query_unit=v2_item['item_obj'].unit,
+            v2_neighbors=v2_neighbors,
+            rag_precedent_ids=rag_ids
         )
         
-        # D. Precedentes Históricos
-        # Los precedentes ya se encontraron (arriba) y se pasarán directo al refiner (LLM).
-        # Eliminamos la inyección forzosa de score 0.99 para dejar que el LLM pondere el contexto 
-        # y la regla humana aplicada en el comentario histórico.
+        # D. Precedentes Históricos y Bypass Determinista
+        bypass_llm = False
+        if candidates and len(candidates) > 0:
+            top_cand = candidates[0]
+            # Bypass if RAG precedent is found OR raw score is outstanding
+            if top_cand.get('components', {}).get('rag_bonus', 0.0) > 0 or top_cand.get('score', 0.0) >= 1.15:
+                bypass_llm = True
         
         # E. Refinamiento con IA (con Reglas Globales y Múltiples Precedentes)
-        global_rules = feedback_manager.get_applicable_rules(v2_item['text_for_embedding'])
-        mapping_result = refine_mapping_with_llm(v2_item, candidates, precedents, global_rules)
-        final_mappings.append(mapping_result)
+        if bypass_llm:
+            print(f"   [BYPASS] Match definitivo encontrado para {v2_item['id']} -> Asignando ID {top_cand['id']} directamente.")
+            from models.boq_models import ItemMapping, MatchSuggestion
+            
+            suggestions = []
+            for i, c in enumerate(candidates):
+                suggestions.append(MatchSuggestion(
+                    v3_item_id=c['id'],
+                    v3_description=c['desc'],
+                    v3_full_item=c.get('item_obj'),
+                    v3_chapter=c.get('chapter', ""),
+                    v3_subchapter=c.get('subchapter', ""),
+                    score=c.get('score', 0.0),
+                    score_components=c.get('components', {}),
+                    reasoning="[BYPASS AUTOMÁTICO] Asignación directa por Precedente Histórico RAG o Exact Match vectorial." if i == 0 else "Alternativa vectorizada.",
+                    source="Historical" if c.get('components', {}).get('rag_bonus', 0.0) > 0 else "Vector"
+                ))
+            
+            mapping_result = ItemMapping(
+                v2_item_id=str(v2_item['id']),
+                v2_description=v2_item['item_obj'].description,
+                v2_full_item=v2_item['item_obj'],
+                v2_chapter=v2_item.get('chapter_desc', ""),
+                v2_subchapter=v2_item.get('subchapter_desc', ""),
+                best_match_v3_id=str(top_cand['id']),
+                historical_match_used=(top_cand.get('components', {}).get('rag_bonus', 0.0) > 0),
+                global_rule_used=False,
+                top_5_suggestions=suggestions,
+                thought_trace="BYPASS DETECTADO: El motor vectorial confirmó un precedente histórico o una firma infalible. Se puenteó al LLM para ahorrar tiempo computacional y tokens."
+            )
+            final_mappings.append(mapping_result)
+        else:
+            global_rules = feedback_manager.get_applicable_rules(v2_item['text_for_embedding'])
+            mapping_result = refine_mapping_with_llm(v2_item, candidates, precedents, global_rules)
+            final_mappings.append(mapping_result)
         
         if (idx + 1) % 5 == 0:
             print(f"   Progreso: {idx + 1}/{len(v2_flat)}")

@@ -37,6 +37,16 @@ export interface MatchSuggestion {
     v3_item_id: string;
     v3_description: string;
     score: number;
+    score_components?: {
+        base_sim: number;
+        dense_sim: number;
+        norm_bm25: number;
+        chapter_bonus: number;
+        spatial_boost: number;
+        id_bonus: number;
+        rag_bonus: number;
+        unit_penalty: number;
+    };
     reasoning: string;
     source: string;
     prev_item?: NeighborContext;

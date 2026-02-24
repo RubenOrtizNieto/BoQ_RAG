@@ -157,9 +157,28 @@ def _convert_windows_com(abs_input, abs_output):
         wb = excel.Workbooks.Open(abs_input)
 
         for ws in wb.Sheets:
-            # Desocultar TODAS las filas y columnas
-            ws.Cells.EntireRow.Hidden = False
-            ws.Cells.EntireColumn.Hidden = False
+            # --- ESCUDOS DEFENSIVOS PARA COM ---
+            try:
+                ws.Unprotect() # Desproteger hoja si no tiene contraseña fuerte
+            except Exception: pass
+            
+            try:
+                if ws.AutoFilterMode:
+                    ws.AutoFilterMode = False # Quitar filtros
+            except Exception: pass
+            
+            try:
+                ws.Outline.ShowLevels(RowLevels=8, ColumnLevels=8) # Desplegar agrupaciones
+            except Exception: pass
+            
+            # --- FIN ESCUDOS ---
+
+            # Desocultar TODAS las filas y columnas (De forma segura)
+            try:
+                ws.Cells.EntireRow.Hidden = False
+                ws.Cells.EntireColumn.Hidden = False
+            except Exception as e:
+                print(f"   [WARN] No se pudo desocultar completamente la hoja '{ws.Name}' (Protegida/Compleja). Continuará con visibilidad actual.")
 
             # Eliminar área de impresión
             ws.PageSetup.PrintArea = ""
