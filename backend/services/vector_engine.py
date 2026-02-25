@@ -182,7 +182,7 @@ def calculate_id_similarity(query_id: str, target_id: str) -> float:
 
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     """
-    Calcula la similitud coseno entre dos vectores.
+    Calcula la similitud coseno entre dos vectores y aplica Normalización Min-Max.
     """
     v1 = np.array(vec1)
     v2 = np.array(vec2)
@@ -193,7 +193,11 @@ def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     if norm1 == 0 or norm2 == 0:
         return 0.0
     
-    return float(np.dot(v1, v2) / (norm1 * norm2))
+    raw_sim = float(np.dot(v1, v2) / (norm1 * norm2))
+    # Normalización Min-Max para text-embedding-ada-002: 
+    # El modelo tiene un suelo empírico en ~0.70 para textos en el mismo idioma.
+    # Trasladamos el rango [0.70, 1.00] al porcentaje útil [0.0, 1.0].
+    return max(0.0, (raw_sim - 0.70) / 0.30)
 
 def find_top_k_candidates_hierarchical(
     query_text: str,
@@ -239,10 +243,11 @@ def find_top_k_candidates_hierarchical(
         raw_scores = v3_bm25_corpus.get_scores(tokenized_query)
         
         # Evitar "Inflación de Ruido": 
-        # Si el max score es muy bajo (ej. coincidencias casuales de "de", "en"), 
-        # caparlo a un mínimo de 10.0 hace que el score normalizado caiga a casi 0.
+        # Calculamos una expectativa de puntuación máxima basada en la longitud real del ítem,
+        # para que coincidencias parciales mediocres no se inflen a un 100% solo por ser el "mejor de los peores".
         max_score = np.max(raw_scores)
-        denominator = max(max_score, 10.0)
+        expected_max = len(tokenized_query) * 2.5
+        denominator = max(max_score, expected_max, 10.0)
         bm25_scores = np.maximum(0, raw_scores) / denominator
     
     # Crear lookup por índice para rapidez
