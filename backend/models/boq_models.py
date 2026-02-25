@@ -53,7 +53,7 @@ class MatchResolution(str, Enum):
 
 class FeedbackAnalysis(BaseModel):
     intent: MatchResolution
-    suggested_v3_id: Optional[str] = None
+    suggested_v3_ids: List[str] = Field(default_factory=list)
     reasoning: str
     is_global_rule: bool = False
     global_rule_description: Optional[str] = None
@@ -97,11 +97,15 @@ class MatchSuggestion(BaseModel):
     # Chain-of-Thought
     thought_trace: Optional[str] = None
 
+class MappingDestination(BaseModel):
+    v3_id: str
+    assigned_absolute_quantity: Optional[float] = None
+
 class ItemMapping(BaseModel):
     v2_item_id: str
     v2_description: str
     v2_full_item: Optional[BoQItem] = None  # Detalle completo del ítem V2 original
-    best_match_v3_id: Optional[str] = None
+    best_match_destinations: List[MappingDestination] = Field(default_factory=list)
     historical_match_used: bool = False
     global_rule_used: bool = False
     v2_chapter: Optional[str] = ""
@@ -119,10 +123,9 @@ class MappingReport(BaseModel):
 class MappingCorrection(BaseModel):
     """User feedback for a single V2 -> V3 mapping"""
     v2_item_id: str
-    selected_v3_id: Optional[str] = None  # None if rejected or custom
+    selected_destinations: List[MappingDestination] = Field(default_factory=list)
     status: str  # 'confirmed', 'rejected', 'custom', 'pending'
     comment: Optional[str] = None
-    custom_v3_id: Optional[str] = None  # For manual entry
 
 
 class FeedbackSubmission(BaseModel):

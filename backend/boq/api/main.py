@@ -302,7 +302,7 @@ async def submit_feedback(
             feedback_manager = FeedbackManager()
             
             for correction in feedback.corrections:
-                if correction.status == "confirmed" and correction.selected_v3_id:
+                if correction.status == "confirmed" and correction.selected_destinations:
                      # Find exact item context in report
                      matched_item = next((item for item in report.mappings if item.v2_item_id == correction.v2_item_id), None)
                      
@@ -319,14 +319,15 @@ async def submit_feedback(
                              f"{notes_text}{chars_text}"
                          ).strip()
                          
-                         feedback_manager.add_feedback(
-                             v2_text=rich_context,
-                             v3_id=correction.selected_v3_id,
-                             v3_desc="Validado por el usuario en Interfaz React",
-                             comment=correction.comment or "Sin comentario.",
-                             resolution="validate" if not correction.custom_v3_id else "correct",
-                             v2_id=matched_item.v2_item_id
-                         )
+                         for dest in correction.selected_destinations:
+                             feedback_manager.add_feedback(
+                                 v2_text=rich_context,
+                                 v3_id=dest.v3_id,
+                                 v3_desc="Validado por el usuario en Interfaz React",
+                                 comment=correction.comment or "Sin comentario.",
+                                 resolution="validate",
+                                 v2_id=matched_item.v2_item_id
+                             )
         except Exception as e:
             print(f"[ERROR] No se pudo integrar feedback al RAG: {e}")
     

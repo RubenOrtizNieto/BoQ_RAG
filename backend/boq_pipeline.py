@@ -320,21 +320,47 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         else:
             v2_neighbors.append(None)
         
-        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido (Multi-Señal)
-        candidates = find_top_k_candidates_hierarchical(
-            query_text=v2_item['text_for_embedding'],
-            query_vec=v2_vec,
-            query_chapter=v2_item['chapter_desc'],
-            v3_items=v3_flat,
-            chapter_mapping=chapter_mapping,
-            v3_bm25_corpus=v3_bm25_corpus,
-            bm25_weight=0.3,
-            k=5,
-            query_id=str(v2_item['id']),
-            query_unit=v2_item['item_obj'].unit,
-            v2_neighbors=v2_neighbors,
-            rag_precedent_ids=rag_ids
-        )
+        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido (Multi-Señal) con Descomposición 1-a-N
+        from services.openai_extractor import decompose_composite_query
+        
+        desc_lower = v2_item['item_obj'].description.lower()
+        is_potentially_composite = " y " in desc_lower or " e " in desc_lower or "," in desc_lower or len(v2_item['item_obj'].description.split()) > 8
+        
+        if is_potentially_composite:
+            sub_queries_texts = decompose_composite_query(v2_item['item_obj'].description)
+        else:
+            sub_queries_texts = [v2_item['item_obj'].description]
+            
+        pooled_candidates = {}
+        
+        for sub_text in sub_queries_texts:
+            # Re-calcular embedding si es un fragmento descompuesto
+            sub_vec = get_embedding(sub_text) if sub_text != v2_item['item_obj'].description else v2_vec
+            
+            sub_candidates = find_top_k_candidates_hierarchical(
+                query_text=sub_text, # Usar el texto atómico para BM25
+                query_vec=sub_vec,   # Usar el vector atómico para Semántica
+                query_chapter=v2_item['chapter_desc'],
+                v3_items=v3_flat,
+                chapter_mapping=chapter_mapping,
+                v3_bm25_corpus=v3_bm25_corpus,
+                bm25_weight=0.3,
+                k=5,
+                query_id=str(v2_item['id']),
+                query_unit=v2_item['item_obj'].unit,
+                v2_neighbors=v2_neighbors,
+                rag_precedent_ids=rag_ids
+            )
+            
+            # Unir y deduplicar manteniendo el mejor score si hay colisión
+            for cand in sub_candidates:
+                cid = cand['id']
+                if cid not in pooled_candidates or cand['score'] > pooled_candidates[cid]['score']:
+                    pooled_candidates[cid] = cand
+                    
+        candidates = list(pooled_candidates.values())
+        candidates.sort(key=lambda x: x['score'], reverse=True)
+        candidates = candidates[:10] # Top 10 combinado global
         
         # D. Precedentes Históricos y Bypass Determinista
         bypass_llm = False
@@ -369,11 +395,11 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
                 v2_full_item=v2_item['item_obj'],
                 v2_chapter=v2_item.get('chapter_desc', ""),
                 v2_subchapter=v2_item.get('subchapter_desc', ""),
-                best_match_v3_id=str(top_cand['id']),
+                best_match_destinations=[{"v3_id": str(top_cand['id']), "assigned_absolute_quantity": None}],
                 historical_match_used=(top_cand.get('components', {}).get('rag_bonus', 0.0) > 0),
                 global_rule_used=False,
                 top_5_suggestions=suggestions,
-                thought_trace="BYPASS DETECTADO: El motor vectorial confirmó un precedente histórico o una firma infalible. Se puenteó al LLM para ahorrar tiempo computacional y tokens."
+                thought_trace="BYPASS DETECTADO: El motor vectorial confirmó un precedente histórico o una firma infalible. Se puenteó LLM."
             )
             final_mappings.append(mapping_result)
         else:

@@ -81,6 +81,43 @@ Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
         print(f"Error al procesar chunk: {e}")
         return BoQ(project_name="Error en Extracción", chapters=[])
 
+def decompose_composite_query(text: str) -> List[str]:
+    """
+    Descompone un ítem complejo V2 en múltiples sub-queries atómicas (sólo materiales base/tareas).
+    Ejemplo: 'Suministro de Ladrillo caravista y Mortero especial' -> ['Ladrillo caravista', 'Mortero especial']
+    Si el LLM determina que es atómico o muy corto, devuelve una lista de un solo elemento [texto_original].
+    """
+    prompt = f"""
+Eres un motor de inyección de RAG. Tu trabajo es descomponer, si es necesario, una partida de presupuesto compuesta en sub-elementos atómicos (físicos).
+No inventes nada; solo separa los sujetos lógicos. Si la frase describe una sola cosa, de un solo material, devuélvela tal cual en la lista.
+
+TEXTO V2 ORIGINAL:
+"{text}"
+
+Devuelve EXCLUSIVAMENTE un JSON en este formato:
+{{
+    "sub_queries": ["material 1", "material 2"]
+}}
+"""
+    try:
+        response = client.chat.completions.create(
+            model=get_model_deployment("analysis"),
+            messages=[
+                {"role": "system", "content": "Devuelves únicamente JSON estructurado."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.0,
+            response_format={"type": "json_object"}
+        )
+        data = json.loads(response.choices[0].message.content)
+        queries = data.get("sub_queries", [])
+        if not queries:
+            return [text.strip()]
+        return queries
+    except Exception as e:
+        print(f"Error al descomponer query: {e}")
+        return [text.strip()]
+
 def compress_candidate_info(c: dict) -> str:
     """Helper to compress candidate string representation."""
     desc = c['desc']
@@ -198,7 +235,10 @@ Para calcular el score (0.0 a 1.0), DEBES evaluar holísticamente:
 Responde ÚNICAMENTE con JSON en este formato exacto:
 {{
     "thought_trace": "Tu razonamiento paso a paso aquí (Obligatorio)...",
-    "best_match_v3_id": "id del mejor match o null si ninguno sirve",
+    "best_match_destinations": [
+        {{"v3_id": "ID ganador 1", "assigned_absolute_quantity": null}},
+        {{"v3_id": "ID ganador N", "assigned_absolute_quantity": null}}
+    ],
     "global_rule_applied": true/false (solo si seguiste una de las *** REGLAS GLOBALES DE FEEDBACK ***),
     "top_5_suggestions": [
         {{
@@ -315,7 +355,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
             v2_full_item=v2_item_ctx.get('item_obj'), # Inyectar objeto completo V2
             v2_chapter=v2_item_ctx.get('chapter_desc', ""),
             v2_subchapter=v2_item_ctx.get('subchapter_desc', ""),
-            best_match_v3_id=result.get("best_match_v3_id"),
+            best_match_destinations=result.get("best_match_destinations", []),
             historical_match_used=(len(precedents) > 0),
             global_rule_used=result.get("global_rule_applied", False),
             top_5_suggestions=suggestions,
@@ -342,9 +382,9 @@ El humano responde en lenguaje natural y no estructurado.
 IDENTIFICA:
 1. **Intención**:
    - `validate`: Si el humano acepta una de las sugerencias (ej: "Ok la 1", "Sugerencia 3 es correcta", "Vale la de pintura").
-   - `correct`: Si el humano proporciona un ID diferente o corrige el mapeo (ej: "Debería ser W.22.1", "Es el código 1.2.3").
+   - `correct`: Si el humano proporciona IDs diferentes o corrige el mapeo (ej: "Deberían ser W.22.1 y X.11.2", "Es el código 1.2.3").
    - `ignore`: Si el humano dice que no sabe, pide ignorar el ítem o el comentario es irrelevante para el mapeo.
-2. **ID V3**: El ID del ítem que el humano menciona o valida.
+2. **IDs V3**: Lista de IDs de los ítems que el humano menciona o valida.
 3. **Razonamiento**: Breve explicación de por qué el humano tomó esa decisión.
 4. **Regla Global**: ¿El comentario implica una norma que debe aplicarse siempre? (ej: "Siempre que diga conducto, usar X").
 
@@ -357,7 +397,7 @@ TEXTO DEL HUMANO:
 Responde ÚNICAMENTE con JSON en este formato:
 {{
     "intent": "validate" | "correct" | "ignore",
-    "suggested_v3_id": "ID exacto si lo hay",
+    "suggested_v3_ids": ["ID1", "ID2"],
     "reasoning": "justificación extraída",
     "is_global_rule": true/false,
     "global_rule_description": "descripción de la regla si aplica"
@@ -380,7 +420,7 @@ Responde ÚNICAMENTE con JSON en este formato:
         try:
             data['intent'] = MatchResolution(data['intent'].lower())
         except:
-            data['intent'] = MatchResolution.CORRECT if data.get('suggested_v3_id') else MatchResolution.IGNORE
+            data['intent'] = MatchResolution.CORRECT if data.get('suggested_v3_ids') else MatchResolution.IGNORE
 
         return FeedbackAnalysis.model_validate(data)
     

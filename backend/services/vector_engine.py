@@ -5,6 +5,8 @@ import diskcache
 import re
 from rank_bm25 import BM25Plus
 from openai import AzureOpenAI
+
+STOPWORDS_ES = {"de", "la", "el", "en", "y", "a", "los", "del", "se", "las", "por", "un", "para", "con", "no", "una", "su", "al", "lo", "como", "más", "pero", "sus", "le", "ya", "o", "este", "sí", "porque", "esta", "entre", "cuando", "muy", "sin", "sobre", "también", "me", "hasta", "hay", "donde", "quien", "desde", "todo", "nos", "durante", "todos", "uno", "les", "ni", "contra", "otros", "eso", "mí", "antes", "algunos", "qué", "unos", "yo", "otro", "otras", "otra", "él", "tanto", "esa", "estos", "mucho", "quienes", "nada", "muchos", "cual", "poco", "ella", "estar", "estas", "algunas", "algo", "nosotros", "mi", "mis", "tú", "te", "ti", "tu", "tus", "ellas", "nosotras", "vosotros", "vosotras", "os", "mío", "mía", "míos", "mías", "tuyo", "tuya", "tuyos", "tuyas", "suyo", "suya", "suyos", "suyas", "nuestro", "nuestra", "nuestros", "nuestras", "vuestro", "vuestra", "vuestros", "vuestras", "esos", "esas", "estoy", "estás", "está", "estamos", "estáis", "están", "esté", "estés", "estemos", "estéis", "estén", "estaré", "estarás", "estará", "estaremos", "estaréis", "estarán", "estaría", "estarías", "estaríamos", "estaríais", "estarían", "estaba", "estabas", "estábamos", "estabais", "estaban", "estuve", "estuviste", "estuvo", "estuvimos", "estuvisteis", "estuvieron", "estuviera", "estuvieras", "estuviéramos", "estuvierais", "estuvieran", "estuviese", "estuvieses", "estuviésemos", "estuvieseis", "estuviesen", "estando", "estado", "estada", "estados", "estadas", "estad"}
 from config.settings import (
     AZURE_OPENAI_ENDPOINT_EMBEDDING,
     AZURE_OPENAI_KEY_EMBEDDING,
@@ -246,7 +248,8 @@ def find_top_k_candidates_hierarchical(
         # Calculamos una expectativa de puntuación máxima basada en la longitud real del ítem,
         # para que coincidencias parciales mediocres no se inflen a un 100% solo por ser el "mejor de los peores".
         max_score = np.max(raw_scores)
-        expected_max = len(tokenized_query) * 2.5
+        significant_tokens = [t for t in tokenized_query if len(t) > 2 and t not in STOPWORDS_ES]
+        expected_max = len(significant_tokens) * 2.5
         denominator = max(max_score, expected_max, 10.0)
         bm25_scores = np.maximum(0, raw_scores) / denominator
     
@@ -353,7 +356,7 @@ def find_top_k_candidates_hierarchical(
             "desc": item['item_obj'].description,
             "unit": item['item_obj'].unit,
             "chapter": item['chapter_desc'],
-            "subchapter": item['subchapter_desc'],
+            "subchapter": item.get('subchapter_desc', ''),
             "item_obj": item['item_obj'],
             "score": final_score,
             "components": {

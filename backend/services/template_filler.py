@@ -127,36 +127,33 @@ class TemplateFiller:
         grouped_traceability: Dict[str, List[Dict]] = defaultdict(list)
 
         for m in mappings:
-            v3_id = m.best_match_v3_id
-            
-            if v3_id and v3_id in self.id_map:
-                qty = 0.0
-                price = 0.0
-                v2_unit = "N/A"
-                if m.v2_full_item:
-                    qty = m.v2_full_item.quantity or 0.0
-                    price = m.v2_full_item.unit_price or 0.0
-                    v2_unit = m.v2_full_item.unit or "N/A"
+            for dest in m.best_match_destinations:
+                v3_id = dest.v3_id
                 
-                aggregated_units[v3_id].add(str(v2_unit).lower())
-                
-                # We store the *subtotal* in price temporarily to calculate the weighted average later
-                aggregation[v3_id].qty += qty
-                if price > 0:
-                     aggregation[v3_id].price += (price * qty)  # Weighted average subtotal accumulated
-                     aggregation[v3_id].price_count += 1
-                
-                # Structured Traceability Context
-                trace_entry = {
-                    "v2_id": m.v2_item_id,
-                    "desc": m.v2_description[:40] + "..." if len(m.v2_description) > 40 else m.v2_description,
-                    "qty": qty,
-                    "price": price,
-                    "unit": v2_unit,
-                    "notes": m.v2_full_item.notes if m.v2_full_item and m.v2_full_item.notes else "",
-                    "chars": m.v2_full_item.characteristics if m.v2_full_item and m.v2_full_item.characteristics else []
-                }
-                grouped_traceability[v3_id].append(trace_entry)
+                if v3_id and v3_id in self.id_map:
+                    qty = dest.assigned_absolute_quantity if dest.assigned_absolute_quantity is not None else (m.v2_full_item.quantity or 0.0 if m.v2_full_item else 0.0)
+                    price = m.v2_full_item.unit_price or 0.0 if m.v2_full_item else 0.0
+                    v2_unit = m.v2_full_item.unit or "N/A" if m.v2_full_item else "N/A"
+                    
+                    aggregated_units[v3_id].add(str(v2_unit).lower())
+                    
+                    # We store the *subtotal* in price temporarily to calculate the weighted average later
+                    aggregation[v3_id].qty += qty
+                    if price > 0:
+                         aggregation[v3_id].price += (price * qty)  # Weighted average subtotal accumulated
+                         aggregation[v3_id].price_count += 1
+                    
+                    # Structured Traceability Context
+                    trace_entry = {
+                        "v2_id": m.v2_item_id,
+                        "desc": m.v2_description[:40] + "..." if len(m.v2_description) > 40 else m.v2_description,
+                        "qty": qty,
+                        "price": price,
+                        "unit": v2_unit,
+                        "notes": m.v2_full_item.notes if m.v2_full_item and m.v2_full_item.notes else "",
+                        "chars": m.v2_full_item.characteristics if m.v2_full_item and m.v2_full_item.characteristics else []
+                    }
+                    grouped_traceability[v3_id].append(trace_entry)
 
         # 2. Filling
         print(f"   [INFO] Filling data for {len(aggregation)} aggregated V3 items...")
@@ -193,7 +190,17 @@ class TemplateFiller:
             
             # Fill Quantity
             if 'qty' in cols:
-                sheet.cell(row=row_idx, column=cols['qty']).value = data.qty
+                qty_cell = sheet.cell(row=row_idx, column=cols['qty'])
+                qty_cell.value = data.qty
+                
+                # Insertar Native Excel Comments y Background rojo en caso de discordancia
+                from openpyxl.comments import Comment
+                if unit_warning:
+                    qty_cell.fill = PatternFill(start_color="FFFF0000", end_color="FFFF0000", fill_type="solid")
+                    qty_cell.comment = Comment(f"ALERTA: Discordancia de Unidades identificada entre Orígenes. Revisar suma.{unit_warning}", "AI System")
+                elif include_traceability:
+                    trace_str = f"Trazabilidad: Procede de " + ", ".join([f"{e['v2_id']} ({e['qty']} {e['unit']})" for e in grouped_traceability[v3_id]])
+                    qty_cell.comment = Comment(trace_str, "AI System")
                 
             # Fill Weighted Average Price
             if 'price' in cols and data.price_count > 0:

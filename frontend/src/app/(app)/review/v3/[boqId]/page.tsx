@@ -8,7 +8,7 @@ import axios from 'axios';
 import { JobHierarchy } from '@/components/boq/JobHierarchy';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -34,7 +34,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
 
   const [selectedItemUid, setSelectedItemUid] = useState<string | null>(null);
 
-  const [mappings, setMappings] = useState<Record<string, string>>({});
+  const [mappings, setMappings] = useState<Record<string, Array<{ v3_id: string, qty: string }>>>({});
   const [statuses, setStatuses] = useState<Record<string, 'confirmed' | 'pending' | 'custom'>>({});
   const [comments, setComments] = useState<Record<string, string>>({});
   const [customIds, setCustomIds] = useState<Record<string, string>>({});
@@ -55,12 +55,12 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
         setReport(data);
         setEditedTitle(data.project_title || '');
 
-        const initialMappings: Record<string, string> = {};
+        const initialMappings: Record<string, Array<{ v3_id: string, qty: string }>> = {};
         const initialStatuses: Record<string, 'confirmed' | 'pending' | 'custom'> = {};
 
         mappedData.forEach((i: any) => {
           // Do not map any suggestion by default according to user request
-          initialMappings[i._uid] = '';
+          initialMappings[i._uid] = [];
           initialStatuses[i._uid] = 'pending';
         });
 
@@ -89,7 +89,11 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
   // Derived state for the UI to understand current effective grouping
   const currentGroupId = useMemo(() => {
     if (!selectedItem) return null;
-    return mappings[selectedItem._uid] || selectedItem.best_match_v3_id;
+    const m = mappings[selectedItem._uid];
+    if (m && m.length > 0) return m.map(x => x.v3_id).join(' + ');
+    const dests = selectedItem.best_match_destinations;
+    if (dests && dests.length > 0) return dests.map((d: any) => d.v3_id).join(' + ');
+    return selectedItem.best_match_v3_id || null;
   }, [selectedItem, mappings]);
 
   const progressStats = useMemo(() => {
@@ -119,14 +123,21 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
         if (statuses[uid] === 'confirmed') {
           // Check if custom mode was selected previously and saved
           const wasCustomEdited = customIds[uid] && customIds[uid].length > 0;
-          const finalId = wasCustomEdited ? customIds[uid] : mappings[uid];
+
+          let destinations = [];
+          if (wasCustomEdited) {
+            // Custom ID splits by ';' if any
+            const customList = customIds[uid].split(';').map(x => x.trim()).filter(x => x);
+            destinations = customList.map(id => ({ v3_id: id, assigned_absolute_quantity: null }));
+          } else {
+            destinations = (mappings[uid] || []).map(m => ({ v3_id: m.v3_id, assigned_absolute_quantity: m.qty === '' ? null : Number(m.qty) }));
+          }
 
           corrections.push({
             v2_item_id: i.v2_item_id,
-            selected_v3_id: finalId,
+            selected_destinations: destinations,
             status: 'confirmed',
-            comment: comments[uid] || '',
-            custom_v3_id: wasCustomEdited ? customIds[uid] : null
+            comment: comments[uid] || ''
           });
         }
       });
@@ -266,97 +277,131 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               </div>
             </div>
           ) : (
-            <RadioGroup
-              value={mappings[uid] || ''}
-              onValueChange={(val) => {
-                setMappings(p => ({ ...p, [uid]: val }));
-                if (isConfirmed) setStatuses(p => ({ ...p, [uid]: 'pending' }));
-              }}
-              disabled={isConfirmed}
-              className="w-full flex flex-col gap-3 overflow-x-hidden"
-            >
+            <div className="w-full flex flex-col gap-3 overflow-x-hidden">
               {(selectedItem.top_5_suggestions || []).map((sug: any, idx: number) => {
                 const suggId = sug.v3_item_id || sug.id || `unknown-${idx}`;
                 const desc = sug.v3_description || sug.description;
                 const confidence = (sug.score * 100).toFixed(0);
                 const isHighConfidence = sug.score > 0.85;
-                const isSelected = mappings[uid] === suggId;
+
+                const currentSelection = (mappings[uid] || []).find((m: any) => m.v3_id === suggId);
+                const isSelected = !!currentSelection;
 
                 return (
                   <div key={`${suggId}-${idx}`}
-                    onClick={() => {
-                      if (isConfirmed) return;
-                      setMappings(p => ({ ...p, [uid]: suggId }));
-                    }}
                     className={cn(
-                      "flex items-start space-x-3 space-y-0 rounded-md border p-4 mb-3 transition-colors",
+                      "flex flex-col space-y-0 rounded-md border p-4 mb-3 transition-colors",
                       isSelected ? "border-primary bg-primary/5 ring-1 ring-primary" : "bg-card hover:bg-accent/50 cursor-pointer",
                       isConfirmed && !isSelected ? "opacity-50 grayscale cursor-default" : ""
                     )}
                   >
-                    <RadioGroupItem value={suggId} id={`${uid}-${suggId}-${idx}`} className="mt-1" disabled={isConfirmed} />
-                    <div className="flex-1 space-y-3 min-w-0 w-full">
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                        <p className="text-sm font-mono font-bold text-slate-800 break-all">{suggId}</p>
-                        <Badge variant={isHighConfidence ? "default" : "secondary"} className="shrink-0 self-start">{confidence}% Confianza</Badge>
-                      </div>
-                      <p className="text-sm font-medium leading-relaxed whitespace-normal break-words">{desc}</p>
-
-                      {/* V3 Details Metrics */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/50 p-3 rounded border border-slate-100">
-                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Unidad:</span> <span className="font-semibold break-all">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
-                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Cantidad:</span> <span className="font-semibold break-words whitespace-normal leading-tight">{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
-                        <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Precio Unit.:</span> <span className="font-semibold break-all whitespace-normal leading-tight">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
-                      </div>
-
-                      {/* Characteristics and Notes */}
-                      {sug.v3_full_item?.characteristics && sug.v3_full_item.characteristics.length > 0 && (
-                        <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded border border-slate-200 w-full">
-                          <span className="font-bold text-slate-700 block mb-2">Características:</span>
-                          <ul className="list-disc pl-5 space-y-1">
-                            {sug.v3_full_item.characteristics.map((char: string, idx: number) => (
-                              <li key={idx} className="break-words whitespace-normal leading-relaxed">{char}</li>
-                            ))}
-                          </ul>
+                    <div
+                      className="flex items-start space-x-3 w-full"
+                      onClick={() => {
+                        if (isConfirmed) return;
+                        setMappings(p => {
+                          const existing = p[uid] || [];
+                          if (!isSelected) {
+                            return { ...p, [uid]: [...existing, { v3_id: suggId, qty: '' }] };
+                          } else {
+                            return { ...p, [uid]: existing.filter((x: any) => x.v3_id !== suggId) };
+                          }
+                        });
+                        setStatuses(p => ({ ...p, [uid]: 'pending' }));
+                      }}
+                    >
+                      <Checkbox
+                        checked={isSelected}
+                        disabled={isConfirmed}
+                        id={`${uid}-${suggId}-${idx}`}
+                        className="mt-1"
+                      />
+                      <div className="flex-1 space-y-3 min-w-0 w-full">
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                          <p className="text-sm font-mono font-bold text-slate-800 break-all">{suggId}</p>
+                          <Badge variant={isHighConfidence ? "default" : "secondary"} className="shrink-0 self-start">{confidence}% Confianza</Badge>
                         </div>
-                      )}
-                      {sug.v3_full_item?.notes && (
-                        <div className="text-xs text-yellow-700 bg-yellow-50 p-3 rounded border border-yellow-200">
-                          <span className="font-bold text-yellow-800 block mb-1">Nota:</span>
-                          <p className="whitespace-normal break-words leading-relaxed">{sug.v3_full_item.notes}</p>
-                        </div>
-                      )}
+                        <p className="text-sm font-medium leading-relaxed whitespace-normal break-words">{desc}</p>
 
-                      <div className="text-xs text-muted-foreground bg-blue-50/50 p-3 rounded border border-blue-100">
-                        <span className="font-semibold text-blue-700 block mb-1">Razonamiento IA:</span>
-                        <p className="whitespace-normal break-words leading-relaxed">{sug.reasoning}</p>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/50 p-3 rounded border border-slate-100">
+                          <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Unidad:</span> <span className="font-semibold break-all">{sug.v3_full_item?.unit || sug.unit || '-'}</span></div>
+                          <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Cantidad:</span> <span className="font-semibold break-words whitespace-normal leading-tight">{sug.v3_full_item?.quantity || sug.quantity || '-'}</span></div>
+                          <div className="flex flex-col"><span className="text-muted-foreground mb-0.5">Precio Unit.:</span> <span className="font-semibold break-all whitespace-normal leading-tight">{sug.v3_full_item?.unit_price || sug.unit_price || '-'}</span></div>
+                        </div>
+
+                        {/* Characteristics and Notes */}
+                        {sug.v3_full_item?.characteristics && sug.v3_full_item.characteristics.length > 0 && (
+                          <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded border border-slate-200 w-full">
+                            <span className="font-bold text-slate-700 block mb-2">Características:</span>
+                            <ul className="list-disc pl-5 space-y-1">
+                              {sug.v3_full_item.characteristics.map((char: string, idx: number) => (
+                                <li key={idx} className="break-words whitespace-normal leading-relaxed">{char}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {sug.v3_full_item?.notes && (
+                          <div className="text-xs text-yellow-700 bg-yellow-50 p-3 rounded border border-yellow-200">
+                            <span className="font-bold text-yellow-800 block mb-1">Nota:</span>
+                            <p className="whitespace-normal break-words leading-relaxed">{sug.v3_full_item.notes}</p>
+                          </div>
+                        )}
+
+                        <div className="text-xs text-muted-foreground bg-blue-50/50 p-3 rounded border border-blue-100">
+                          <span className="font-semibold text-blue-700 block mb-1">Razonamiento IA:</span>
+                          <p className="whitespace-normal break-words leading-relaxed">{sug.reasoning}</p>
+                        </div>
+
+                        {(sug.prev_item || sug.next_item) && (
+                          <div className="text-xs text-muted-foreground bg-slate-50 p-3 rounded border border-slate-200 flex flex-col gap-2">
+                            <span className="font-semibold text-slate-700 flex items-center gap-2">
+                              <CornerDownRight className="h-4 w-4 text-slate-400 shrink-0" />
+                              Contexto Estructural de Origen (V2)
+                            </span>
+                            {sug.prev_item && (
+                              <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
+                                <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Anterior</span>
+                                <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.prev_item.id}:</span> {sug.prev_item.description}</span>
+                              </div>
+                            )}
+                            {sug.next_item && (
+                              <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
+                                <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Siguiente</span>
+                                <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.next_item.id}:</span> {sug.next_item.description}</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-
-                      {(sug.prev_item || sug.next_item) && (
-                        <div className="text-xs text-muted-foreground bg-slate-50 p-3 rounded border border-slate-200 flex flex-col gap-2">
-                          <span className="font-semibold text-slate-700 flex items-center gap-2">
-                            <CornerDownRight className="h-4 w-4 text-slate-400 shrink-0" />
-                            Contexto Estructural de Origen (V2)
-                          </span>
-                          {sug.prev_item && (
-                            <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
-                              <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Anterior</span>
-                              <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.prev_item.id}:</span> {sug.prev_item.description}</span>
-                            </div>
-                          )}
-                          {sug.next_item && (
-                            <div className="flex flex-col sm:flex-row sm:items-start gap-2 border-l-2 border-slate-300 pl-3 ml-2">
-                              <span className="font-mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded text-slate-700 shrink-0 self-start mt-0.5">Siguiente</span>
-                              <span className="whitespace-normal break-words leading-relaxed min-w-0 flex-1"><span className="font-semibold break-all">{sug.next_item.id}:</span> {sug.next_item.description}</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
                     </div>
+
+                    {/* ABSOLUTE QUANTITY GATEKEEPER */}
+                    {isSelected && (
+                      <div className="mt-4 pt-4 border-t border-primary/20 bg-white p-3 rounded shadow-sm w-full ml-0 sm:ml-8" onClick={e => e.stopPropagation()}>
+                        <Label className="text-xs mb-1 block font-semibold text-primary">Cantidad Absoluta Asignada (Aporte al Total Origen: {selectedItem.v2_full_item?.quantity || '-'})</Label>
+                        <Input
+                          type="number"
+                          disabled={isConfirmed}
+                          value={currentSelection?.qty || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setMappings(p => {
+                              const existing = p[uid] || [];
+                              return {
+                                ...p,
+                                [uid]: existing.map((x: any) => x.v3_id === suggId ? { ...x, qty: val } : x)
+                              }
+                            });
+                          }}
+                          placeholder="Ej: 50"
+                          className="h-8 text-sm mt-1"
+                        />
+                      </div>
+                    )}
                   </div>
                 )
               })}
-            </RadioGroup>
+            </div>
           )}
         </div>
 
@@ -392,10 +437,16 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               <Check className="mr-2 h-5 w-5" /> Validar Manual
             </Button>
           ) : (
-            <Button key="confirm-selection" size="lg" className="w-full" onClick={() => {
-              setStatuses(p => ({ ...p, [uid]: 'confirmed' }));
-              toast({ title: 'Mapeo Confirmado', description: `Item mapeado a ${mappings[uid]}.` });
-            }}>
+            <Button
+              key="confirm-selection"
+              size="lg"
+              className="w-full"
+              // Disable if no mapping selected, or if any mapping is missing quantity
+              disabled={!mappings[uid] || mappings[uid].length === 0 || mappings[uid].some(m => !m.qty || m.qty === "0" || m.qty === "")}
+              onClick={() => {
+                setStatuses(p => ({ ...p, [uid]: 'confirmed' }));
+                toast({ title: 'Mapeo Confirmado', description: `Item mapeado a ${mappings[uid].map(m => m.v3_id).join(', ')}.` });
+              }}>
               <Check className="mr-2 h-5 w-5" /> Confirmar Selección
             </Button>
           )}

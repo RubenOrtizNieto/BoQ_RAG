@@ -82,7 +82,7 @@ class FeedbackManager:
         # En el futuro se podría filtrar por keywords si son muchas.
         return [r.rule_description for r in self.db.global_rules]
 
-    def find_similar_cases(self, v2_text: str, threshold: float = 0.82, top_k: int = 3) -> List[FeedbackCase]:
+    def find_similar_cases(self, v2_text: str, threshold: float = 0.40, top_k: int = 3) -> List[FeedbackCase]:
         """
         Busca casos similares en el feedback histórico.
         Retorna los top_k casos que superen el umbral de similitud.

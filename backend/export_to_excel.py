@@ -115,7 +115,7 @@ def export_report_to_excel():
                 "ai_suggestion_1_rich": sug_rich_list[0],
                 "ai_suggestion_2_rich": sug_rich_list[1],
                 "ai_suggestion_3_rich": sug_rich_list[2],
-                "correct_v3_id": "", # Para completar por el revisor
+                "correct_v3_id": "", # (Para varios destinos, formato: W.1; W.2)
                 "correct_v3_description": "", # Para completar por el revisor
                 "reviewer_notes": "", # Para comentarios
                 "resolution_type": "pending" # correct, incorrect, context_missing, complex_case
@@ -195,7 +195,7 @@ def export_report_to_excel():
         print("\n   Instrucciones para el revisor:")
         print("   1. Navega por las hojas de cada SUB-CAPÍTULO.")
         print("   2. Revisa los mapeos V2 -> V3.")
-        print("   3. Si es INCORRECTO, llena correct_v3_id/desc.")
+        print("   3. Si es INCORRECTO, llena correct_v3_id/desc (Para varios destinos, usa formato: W.1; W.2).")
         print("   4. Pestaña 'Global_Feedback_Rules': Agrega reglas generales.")
         print("   5. Guarda y ejecuta 'python import_feedback_from_excel.py'.")
         print("="*80 + "\n")

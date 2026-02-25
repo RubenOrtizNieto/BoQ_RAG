@@ -160,7 +160,7 @@ class ExcelFeedbackProcessor:
 
                 # 3. Guardar Feedback Basado en la Intención de la IA
                 if analysis.intent in [MatchResolution.VALIDATE, MatchResolution.CORRECT]:
-                    if analysis.suggested_v3_id:
+                    if analysis.suggested_v3_ids:
                         # RECONSTRUCCIÓN DE CONTEXTO RICO PARA SIMILITUD RAG
                         # Debe coincidir con boq_utils.flatten_boq_items
                         rich_context = (
@@ -170,15 +170,16 @@ class ExcelFeedbackProcessor:
                             f"Unidad: {v2_unit or ''}"
                         ).strip()
 
-                        self.feedback_manager.add_feedback(
-                            v2_text=rich_context,
-                            v3_id=analysis.suggested_v3_id,
-                            v3_desc="Validado/Corregido por humano (Procesado por IA)",
-                            comment=analysis.reasoning,
-                            resolution=analysis.intent.value,
-                            v2_id=v2_id
-                        )
-                        stats["corrections_added"] += 1
+                        for target_id in analysis.suggested_v3_ids:
+                            self.feedback_manager.add_feedback(
+                                v2_text=rich_context,
+                                v3_id=target_id,
+                                v3_desc="Validado/Corregido por humano (Procesado por IA)",
+                                comment=analysis.reasoning,
+                                resolution=analysis.intent.value,
+                                v2_id=v2_id
+                            )
+                        stats["corrections_added"] += len(analysis.suggested_v3_ids)
                 
                 stats["processed"] += 1
 
