@@ -10,7 +10,7 @@ import uuid
 
 from .auth import Token, authenticate_user, create_access_token, get_current_active_user, fake_users_db
 from .service import job_manager, Job, JobStatus
-from .wrapper import run_pipeline_wrapper  # This will be created next
+from .wrapper import run_pipeline_wrapper, run_reprocess_wrapper
 from services.feedback_service import FeedbackManager
 
 # Import feedback models
@@ -195,6 +195,9 @@ async def update_job_title_endpoint(
     job = job_manager.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+        
+    if job.status == JobStatus.PROCESSING:
+        raise HTTPException(status_code=400, detail="Cannot update title while job is processing")
 
     # Update memory and jobs.json
     job_manager.update_job_title(job_id, update_data.title)
@@ -209,16 +212,22 @@ async def update_job_title_endpoint(
     
     if os.path.exists(report_path):
         import json
+        import uuid
         try:
             with open(report_path, "r", encoding="utf-8") as f:
                 report_data = json.load(f)
             
             report_data["project_title"] = update_data.title
             
-            with open(report_path, "w", encoding="utf-8") as f:
+            tmp_path = report_path + f".tmp.{uuid.uuid4().hex[:6]}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(report_data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_path, report_path)
+            
         except Exception as e:
             print(f"[ERROR] Could not update title in JSON report: {e}")
+            if 'tmp_path' in locals() and os.path.exists(tmp_path):
+                os.remove(tmp_path)
             
     return {"message": "Job title updated successfully", "new_title": update_data.title}
 
@@ -236,6 +245,32 @@ async def delete_job_endpoint(job_id: str):
     # Remove from manager
     job_manager.delete_job(job_id)
     return {"message": f"Job {job_id} deleted successfully."}
+
+class ReprocessRequest(BaseModel):
+    action: str
+
+@app.post("/jobs/{job_id}/reprocess")
+async def reprocess_job_endpoint(
+    job_id: str,
+    request: ReprocessRequest,
+    background_tasks: BackgroundTasks,
+    current_user = Depends(get_current_active_user)
+):
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+        
+    if request.action not in ["v2", "v3", "mapping", "excel"]:
+        raise HTTPException(status_code=400, detail="Invalid action. Must be 'v2', 'v3', 'mapping' or 'excel'.")
+
+    # Prevent concurrent reprocessing
+    if job.status == JobStatus.PROCESSING:
+        raise HTTPException(status_code=400, detail="Job is already processing")
+
+    # Start background task (wrapper updates the status and progress)
+    background_tasks.add_task(run_reprocess_wrapper, job.id, request.action)
+    
+    return {"message": f"Reprocessing started for action: {request.action}"}
 
 @app.get("/result/{job_id}/json")
 async def get_result_json(job_id: str):
@@ -275,6 +310,9 @@ async def submit_feedback(
     job = job_manager.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+        
+    if job.status == JobStatus.PROCESSING:
+        raise HTTPException(status_code=400, detail="No se puede guardar progreso mientras el trabajo se está reprocesando.")
     
     # Save feedback to job directory
     job_dir = os.path.dirname(job.result_path) if job.result_path else os.path.join(UPLOAD_DIR, job_id)
@@ -288,48 +326,66 @@ async def submit_feedback(
         import json
         json.dump(feedback.dict(), f, indent=2, ensure_ascii=False)
         
-    # INTEGRATE WITH RAG FEEDBACK SYSTEM
+    # INTEGRATE WITH RAG FEEDBACK SYSTEM & UPDATE SSOT REPORT
     report_path = os.path.join(job_dir, "mapping_report.json")
     if os.path.exists(report_path):
         import json
+        import uuid
         from models.boq_models import MappingReport
         try:
             with open(report_path, "r", encoding="utf-8") as f:
                 report_data = json.load(f)
                 
             report = MappingReport.model_validate(report_data)
-            
             feedback_manager = FeedbackManager()
             
+            report_modified = False
+            
             for correction in feedback.corrections:
-                if correction.status == "confirmed" and correction.selected_destinations:
-                     # Find exact item context in report
+                if correction.status == "confirmed":
+                     # Update the mapping report (SSOT)
                      matched_item = next((item for item in report.mappings if item.v2_item_id == correction.v2_item_id), None)
                      
                      if matched_item:
-                         v2_unit = matched_item.v2_full_item.unit if matched_item.v2_full_item else ""
-                         notes_text = f" | Notas: {matched_item.v2_full_item.notes}" if matched_item.v2_full_item and matched_item.v2_full_item.notes else ""
-                         chars_text = f" | Caracteristicas: {', '.join(matched_item.v2_full_item.characteristics)}" if matched_item.v2_full_item and matched_item.v2_full_item.characteristics else ""
+                         # Force update the destinations chosen by user
+                         matched_item.best_match_destinations = correction.selected_destinations
+                         report_modified = True
                          
-                         rich_context = (
-                             f"Capítulo: {matched_item.v2_chapter} | "
-                             f"Subcapítulo: {matched_item.v2_subchapter} | "
-                             f"Ítem: {matched_item.v2_description} | "
-                             f"Unidad: {v2_unit}"
-                             f"{notes_text}{chars_text}"
-                         ).strip()
-                         
-                         for dest in correction.selected_destinations:
-                             feedback_manager.add_feedback(
-                                 v2_text=rich_context,
-                                 v3_id=dest.v3_id,
-                                 v3_desc="Validado por el usuario en Interfaz React",
-                                 comment=correction.comment or "Sin comentario.",
-                                 resolution="validate",
-                                 v2_id=matched_item.v2_item_id
-                             )
+                         if correction.selected_destinations:
+                             # Add to RAG
+                             v2_unit = matched_item.v2_full_item.unit if matched_item.v2_full_item else ""
+                             notes_text = f" | Notas: {matched_item.v2_full_item.notes}" if matched_item.v2_full_item and matched_item.v2_full_item.notes else ""
+                             chars_text = f" | Caracteristicas: {', '.join(matched_item.v2_full_item.characteristics)}" if matched_item.v2_full_item and matched_item.v2_full_item.characteristics else ""
+                             
+                             rich_context = (
+                                 f"Capítulo: {matched_item.v2_chapter} | "
+                                 f"Subcapítulo: {matched_item.v2_subchapter} | "
+                                 f"Ítem: {matched_item.v2_description} | "
+                                 f"Unidad: {v2_unit}"
+                                 f"{notes_text}{chars_text}"
+                             ).strip()
+                             
+                             for dest in correction.selected_destinations:
+                                 feedback_manager.add_feedback(
+                                     v2_text=rich_context,
+                                     v3_id=dest.v3_id,
+                                     v3_desc="Validado por el usuario en Interfaz React",
+                                     comment=correction.comment or "Sin comentario.",
+                                     resolution="validate",
+                                     v2_id=matched_item.v2_item_id
+                                 )
+                                 
+            # Atomic Write for the SSOT mapping report
+            if report_modified:
+                tmp_path = report_path + f".tmp.{uuid.uuid4().hex[:6]}"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.write(report.model_dump_json(indent=2))
+                os.replace(tmp_path, report_path)
+                
         except Exception as e:
-            print(f"[ERROR] No se pudo integrar feedback al RAG: {e}")
+            print(f"[ERROR] No se pudo integrar feedback al RAG o actualizar SSOT: {e}")
+            if 'tmp_path' in locals() and os.path.exists(tmp_path):
+                os.remove(tmp_path)
     
     return {"message": "Feedback saved and RAG updated successfully", "corrections_count": len(feedback.corrections)}
 

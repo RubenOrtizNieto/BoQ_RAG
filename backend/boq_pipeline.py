@@ -180,45 +180,28 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     
     return chapter_map
 
-def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output_dir: str = None):
-    """
-    Pipeline completo de extracción, mapeo y generación de reporte.
-    
-    Args:
-        v2_path: Ruta al PDF de la versión Legacy (V2)
-        v3_path: Ruta al PDF de la versión Maestra (V3)
-        technology: Tecnología del proyecto (PV, WF, SET, HVL) para seleccionar template Excel.
-        output_dir: Directorio para guardar resultados (opcional).
-    """
-    print("\n" + "="*80)
-    print(f"[START] INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ ({technology})")
-    print("="*80)
-    
-    # 1. Extracción de V2 (Legacy)
-    print("\n[1/5] EXTRACCIÓN DE V2 (LEGACY)")
+def extract_v2_step(v2_path: str, output_dir: str) -> str:
+    print(f"\n[1/5] EXTRACCIÓN DE V2 (LEGACY) - {v2_path}")
     v2_json_path = os.path.join(output_dir, "v2_boq.json") if output_dir else None
     boq_v2 = process_pdf_in_chunks(v2_path, save_path=v2_json_path)
-    
-    # 2. Extracción de V3 (Maestro/Template)
-    print("\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO)")
-    
-    # Rutas base para templates por tecnología estáticas
+    if boq_v2 and v2_json_path:
+        return v2_json_path
+    return None
+
+def extract_v3_step(v3_path: str, technology: str, output_dir: str) -> str:
+    print(f"\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO) - {technology}")
     template_dir = os.path.join("Data", "Templates", technology)
     os.makedirs(template_dir, exist_ok=True)
     v3_json_path_tech = os.path.join(template_dir, "v3_master.json")
     v3_pdf_path_tech = os.path.join(template_dir, "v3_template.pdf")
     
-    # Determinar qué PDF y JSON de V3 vamos a usar
     proc_path = None
     target_json = None
     
-    # Prioridad 1: Archivo subido explícitamente por el usuario
     if v3_path and os.path.exists(v3_path):
         proc_path = v3_path
-        # Buscar el .json generado junto a él (comportamiento de uploaders/wrappers)
         target_json = v3_path.replace(".pdf", ".json").replace(".xlsx", ".json").replace(".xls", ".json")
         print(f"   [INFO] Usando PDF V3 proporcionado por usuario: {proc_path}")
-    # Prioridad 2: Template base por tecnología
     elif os.path.exists(v3_pdf_path_tech):
         proc_path = v3_pdf_path_tech
         target_json = v3_json_path_tech
@@ -228,8 +211,6 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         return None
 
     boq_v3 = None
-    
-    # A. Verificar si ya existe un JSON extraído para este V3
     if target_json and os.path.exists(target_json):
         print(f"   [CACHE] Template V3 procesado encontrado: {target_json}")
         print("   Cargando directamente sin re-procesar PDF...")
@@ -242,30 +223,31 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
             os.remove(target_json)
             boq_v3 = None
 
-    # B. Si no existe o falló, procesamos exhaustivamente
     if not boq_v3:
         boq_v3 = process_pdf_in_chunks(proc_path, save_path=target_json)
-        # Si, aún pidiendo que procese, retorna algo inválido o vacío:
         if not boq_v3:
              print("[ERROR] Fallo estrepitoso generando o cargando BoQ V3")
              return None
+             
+    return target_json
 
-    # 3. Alineación jerárquica
-    print("\n[3/5] ALINEACIÓN JERÁRQUICA")
+def run_mapping_step(v2_json_path: str, v3_json_path: str, output_dir: str, boq_v2_name: str) -> str:
+    print("\n[3,4,5/5] ALINEACIÓN, INDEXACIÓN Y MAPEO INTELIGENTE (RAG)")
+    
+    # Load BoQs
+    with open(v2_json_path, "r", encoding="utf-8") as f:
+        boq_v2 = BoQ.model_validate_json(f.read())
+    with open(v3_json_path, "r", encoding="utf-8") as f:
+        boq_v3 = BoQ.model_validate_json(f.read())
+        
     chapter_mapping = align_chapters(boq_v2, boq_v3)
     
-    # 4. Indexación Vectorial de V3
-    print("\n[4/5] INDEXACIÓN VECTORIAL DE V3")
     v3_flat = flatten_boq_items(boq_v3)
-    
     if not v3_flat:
         print("[ERROR] El Template V3 no contiene ítems válidos para mapear (0 ítems extraídos).")
-        print("   Por favor revise que el PDF V3 contenga datos en el formato correcto.")
         return None
         
     v3_lookup = {item['id']: item for item in v3_flat}
-    
-    # Batch processing V3 items
     print(f"   Generando embeddings para {len(v3_flat)} ítems V3 (Batch)...")
     v3_texts = [item['text_for_embedding'] for item in v3_flat]
     v3_embs = get_embeddings_batch(v3_texts)
@@ -277,12 +259,10 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     tokenized_v3_corpus = [tokenize_for_bm25(text) for text in v3_texts]
     v3_bm25_corpus = BM25Plus(tokenized_v3_corpus)
     
-    # 5. Mapeo con Memoria RAG
     print("\n[5/5] MAPEO INTELIGENTE CON FEEDBACK RAG")
     v2_flat = flatten_boq_items(boq_v2)
     final_mappings = []
     
-    # Batch processing V2 items for initial embeddings
     print(f"   Generando embeddings para {len(v2_flat)} ítems V2 (Batch)...")
     v2_texts = [item['text_for_embedding'] for item in v2_flat]
     v2_embs = get_embeddings_batch(v2_texts)
@@ -290,17 +270,13 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     print(f"   Procesando mapeo para {len(v2_flat)} ítems...")
     
     for idx, v2_item in enumerate(v2_flat):
-        # A. Usar embedding pre-calculado
         v2_vec = v2_embs[idx]
-        
-        # B. Consultar Memoria de Feedback (Múltiples casos)
         precedents = feedback_manager.find_similar_cases(v2_item['text_for_embedding'], threshold=0.82, top_k=3)
         rag_ids = [p.correct_v3_id for p in precedents] if precedents else []
         
         if precedents:
             print(f"   [INFO] {len(precedents)} precedentes encontrados para {v2_item['id']}")
             
-        # Preparar contexto V2 (Pilar 3)
         v2_neighbors = []
         if idx > 0:
             prev_v2 = v2_flat[idx-1]
@@ -320,7 +296,6 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         else:
             v2_neighbors.append(None)
         
-        # C. Búsqueda Vectorial Estándar y Mapeo Híbrido (Multi-Señal) con Descomposición 1-a-N
         from services.openai_extractor import decompose_composite_query
         
         desc_lower = v2_item['item_obj'].description.lower()
@@ -334,14 +309,10 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         pooled_candidates = {}
         
         for sub_text in sub_queries_texts:
-            # Re-calcular embedding si es un fragmento descompuesto
             if sub_text != v2_item['item_obj'].description:
-                # RECOMPOSE VECTOR SYMMETRY: Envolver texto atómico con el contexto jerárquico V2
-                # Para evitar "Depresión de Vector" por comparar texto puro vs texto estructurado en V3
                 chap = v2_item.get('chapter_desc', '')
                 subchap = v2_item.get('subchapter_desc', '')
                 unit = getattr(v2_item['item_obj'], 'unit', '') or ""
-                
                 notes_text = f" | Notas: {v2_item['item_obj'].notes}" if getattr(v2_item['item_obj'], 'notes', None) else ""
                 chars_text = f" | Caracteristicas: {', '.join(v2_item['item_obj'].characteristics)}" if getattr(v2_item['item_obj'], 'characteristics', None) else ""
                 
@@ -358,8 +329,8 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
                 sub_vec = v2_vec
             
             sub_candidates = find_top_k_candidates_hierarchical(
-                query_text=sub_text, # Usar el texto atómico para BM25 (es correcto, aísla palabras clave)
-                query_vec=sub_vec,   # Usar el vector RICO para Semántica
+                query_text=sub_text,
+                query_vec=sub_vec,
                 query_chapter=v2_item.get('chapter_desc', ''),
                 v3_items=v3_flat,
                 chapter_mapping=chapter_mapping,
@@ -372,7 +343,6 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
                 rag_precedent_ids=rag_ids
             )
             
-            # Unir y deduplicar manteniendo el mejor score si hay colisión
             for cand in sub_candidates:
                 cid = cand['id']
                 if cid not in pooled_candidates or cand['score'] > pooled_candidates[cid]['score']:
@@ -380,17 +350,14 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
                     
         candidates = list(pooled_candidates.values())
         candidates.sort(key=lambda x: x['score'], reverse=True)
-        candidates = candidates[:10] # Top 10 combinado global
+        candidates = candidates[:10]
         
-        # D. Precedentes Históricos y Bypass Determinista
         bypass_llm = False
         if candidates and len(candidates) > 0:
             top_cand = candidates[0]
-            # Bypass if RAG precedent is found OR raw score is outstanding
             if top_cand.get('components', {}).get('rag_bonus', 0.0) > 0 or top_cand.get('score', 0.0) >= 1.15:
                 bypass_llm = True
         
-        # E. Refinamiento con IA (con Reglas Globales y Múltiples Precedentes)
         if bypass_llm:
             print(f"   [BYPASS] Match definitivo encontrado para {v2_item['id']} -> Asignando ID {top_cand['id']} directamente.")
             from models.boq_models import ItemMapping, MatchSuggestion
@@ -430,45 +397,101 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         if (idx + 1) % 5 == 0:
             print(f"   Progreso: {idx + 1}/{len(v2_flat)}")
 
-    # Generar reporte final
     report = MappingReport(
-        project_title=f"Mapping: {boq_v2.project_name}",
+        project_title=f"Mapping: {boq_v2_name}",
         mappings=final_mappings
     )
     
-    # Determine output directory
     output_base = output_dir if output_dir else OUTPUT_DIR
     os.makedirs(output_base, exist_ok=True)
-    
-    # Main.py expects "mapping_report.json" in the job directory
     report_path = os.path.join(output_base, "mapping_report.json")
-    with open(report_path, "w", encoding="utf-8") as f:
-        f.write(report.model_dump_json(indent=2))
     
-    # 6. Generación de Excel Relleno (Template V3 Dinámico)
-    # Buscar template Excel en la carpeta de la tecnología
-    # template_dir ya fue definido arriba: Data/Templates/{technology}
+    # Atomic write to prevent race conditions
+    tmp_path = report_path + f".tmp.{uuid.uuid4().hex[:6]}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+        os.replace(tmp_path, report_path)
+    except Exception as e:
+        print(f"[ERROR] No se pudo guardar json de forma atómica: {e}")
+        # Fallback
+        with open(report_path, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+            
+    print(f"   [SUCCESS] Reporte JSON guardado en: {report_path}")
+    return report_path
+
+def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output_dir: str = None):
+    """
+    Pipeline completo original, ahora usando los métodos modulares.
+    """
+    print("\n" + "="*80)
+    print(f"[START] INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ ({technology})")
+    print("="*80)
     
-    template_name = "v3_template.xlsx" # Nombre estandar dentro de la carpeta tech
+    # 1. Extracción V2
+    v2_json_path = extract_v2_step(v2_path, output_dir)
+    if not v2_json_path:
+        return None
+        
+    # 2. Extracción V3
+    v3_json_path = extract_v3_step(v3_path, technology, output_dir)
+    if not v3_json_path:
+        return None
+        
+    # Extraer nombre del proyecto
+    with open(v2_json_path, "r", encoding="utf-8") as f:
+        boq_v2_dict = json.load(f)
+        boq_v2_name = boq_v2_dict.get("project_name", "Proyecto X")
+        
+    # 3. Mapeo
+    report_path = run_mapping_step(v2_json_path, v3_json_path, output_dir, boq_v2_name)
+    if not report_path:
+        return None
+
+    
+def generate_excel_step(report_path: str, technology: str, output_dir: str) -> str:
+    print(f"\n[6/6] RELLENO DE PLANTILLA V3 ({technology})")
+    template_dir = os.path.join("Data", "Templates", technology)
+    template_name = "v3_template.xlsx"
     v3_excel_template = os.path.join(template_dir, template_name)
     
-    # Fallback si no existe específico, buscar en standard global (legacy)
     if not os.path.exists(v3_excel_template):
         print(f"[WARN] Plantilla Excel no encontrada en '{v3_excel_template}'. Buscando genérica en Data/Standard/v3_template.xlsx.")
         v3_excel_template = "Data/Standard/v3_template.xlsx"
 
+    output_base = output_dir if output_dir else OUTPUT_DIR
     filled_output = os.path.join(output_base, f"v3_filled_boq_{technology}_{uuid.uuid4().hex[:6]}.xlsx")
     
     if os.path.exists(v3_excel_template):
-        print(f"\n[6/6] RELLENO DE PLANTILLA V3 ({os.path.basename(v3_excel_template)})")
         from services.template_filler import TemplateFiller
+        from models.boq_models import MappingReport
+        import json
         
         try:
+            with open(report_path, "r", encoding="utf-8") as f:
+                report = MappingReport.model_validate(json.load(f))
+                
             filler = TemplateFiller(v3_excel_template)
             filler.load_template()
             filler.fill_and_save(report.mappings, filled_output)
             print(f"   [SUCCESS] Excel generado: {filled_output}")
-            return filled_output # Retornar ruta para la API
+            
+            # Print basic stats
+            total_items = len(report.mappings)
+            with_historical = sum(1 for m in report.mappings if m.historical_match_used)
+            print("\n" + "="*80)
+            print("[SUCCESS] PIPELINE COMPLETADO")
+            print("="*80)
+            print(f"   [INFO] Ítems procesados: {total_items}")
+            print(f"   [INFO] Matches históricos usados: {with_historical}")
+            print(f"   [INFO] Reporte JSON: {report_path}")
+            print(f"   [INFO] Excel Relleno: {filled_output}")
+            print("="*80 + "\n")
+            
+            return filled_output
         except Exception as e:
             print(f"[ERROR] Error al rellenar plantilla: {e}")
             return None
@@ -477,19 +500,38 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         print("   Saltando paso de relleno de plantilla.")
         return None
 
-    # Estadísticas
-    total_items = len(final_mappings)
-    with_historical = sum(1 for m in final_mappings if m.historical_match_used)
-    
+def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output_dir: str = None):
+    """
+    Pipeline completo original, ahora usando los métodos modulares.
+    """
     print("\n" + "="*80)
-    print("[SUCCESS] PIPELINE COMPLETADO")
+    print(f"[START] INICIANDO PIPELINE DE ANÁLISIS Y COMPARACIÓN DE BOQ ({technology})")
     print("="*80)
-    print(f"   [INFO] Ítems procesados: {total_items}")
-    print(f"   [INFO] Matches históricos usados: {with_historical}")
-    print(f"   [INFO] Reporte JSON: {report_path}")
-    if os.path.exists(filled_output):
-        print(f"   [INFO] Excel Relleno: {filled_output}")
-    print("="*80 + "\n")
+    
+    # 1. Extracción V2
+    v2_json_path = extract_v2_step(v2_path, output_dir)
+    if not v2_json_path:
+        return None
+        
+    # 2. Extracción V3
+    v3_json_path = extract_v3_step(v3_path, technology, output_dir)
+    if not v3_json_path:
+        return None
+        
+    # Extraer nombre del proyecto
+    import json
+    with open(v2_json_path, "r", encoding="utf-8") as f:
+        boq_v2_dict = json.load(f)
+        boq_v2_name = boq_v2_dict.get("project_name", "Proyecto X")
+        
+    # 3. Mapeo
+    report_path = run_mapping_step(v2_json_path, v3_json_path, output_dir, boq_v2_name)
+    if not report_path:
+        return None
+
+    # 4. Generación Excel
+    filled_output = generate_excel_step(report_path, technology, output_dir)
+    return filled_output
 
 if __name__ == "__main__":
     # Rutas por defecto

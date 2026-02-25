@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useDataMode } from '@/contexts/data-mode-context';
-import { getJobReportConfig, API_BASE_URL, updateJobTitle } from '@/lib/api';
+import { getJobReportConfig, API_BASE_URL, updateJobTitle, reprocessJob, getJobStatus } from '@/lib/api';
 import { mockMappingReport } from '@/lib/mock-data';
 import axios from 'axios';
 import { JobHierarchy } from '@/components/boq/JobHierarchy';
@@ -13,8 +13,9 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
-import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle, Pencil } from 'lucide-react';
+import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle, Pencil, RefreshCw, FileText, FileSpreadsheet, Database } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ItemMapping } from '@/types/job';
@@ -27,6 +28,8 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [isReprocessing, setIsReprocessing] = useState(false);
+  const [reprocessStatus, setReprocessStatus] = useState<string>('');
   const [report, setReport] = useState<any>(null);
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -38,6 +41,77 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
   const [statuses, setStatuses] = useState<Record<string, 'confirmed' | 'pending' | 'custom'>>({});
   const [comments, setComments] = useState<Record<string, string>>({});
   const [customIds, setCustomIds] = useState<Record<string, string>>({});
+
+  const pollingTimeoutRef = React.useRef<number>(Date.now());
+  const lastProgressMsgRef = React.useRef<string>('');
+
+  // Polling for reprocessing status
+  useEffect(() => {
+    let intervalId: NodeJS.Timeout;
+
+    const checkStatus = async () => {
+      if (isDemo) return;
+      try {
+        const job = await getJobStatus(boqId);
+        if (job.status === 'PROCESSING') {
+          if (!isReprocessing) {
+            pollingTimeoutRef.current = Date.now();
+          }
+          setIsReprocessing(true);
+
+          const currentMsg = job.progress_msg || 'Procesando...';
+          if (lastProgressMsgRef.current !== currentMsg) {
+            lastProgressMsgRef.current = currentMsg;
+            pollingTimeoutRef.current = Date.now(); // Reset timeout on actual progress
+          }
+
+          setReprocessStatus(currentMsg);
+
+          // Timeout check (5 minutes = 300,000 ms)
+          if (Date.now() - pollingTimeoutRef.current > 300000) {
+            setIsReprocessing(false);
+            toast({ title: 'Tiempo de espera agotado', description: 'El proceso parece haberse atascado sin emitir progreso. Por favor recargue más tarde.', variant: 'destructive' });
+            if (intervalId) clearInterval(intervalId);
+          }
+        } else if (isReprocessing && (job.status === 'COMPLETED' || job.status === 'FAILED')) {
+          setIsReprocessing(false);
+          if (job.status === 'FAILED') {
+            toast({ title: 'Error en reprocesamiento', description: job.error, variant: 'destructive' });
+          } else {
+            toast({ title: 'Reprocesamiento completado', description: 'Recargando datos...' });
+            window.location.reload();
+          }
+        }
+      } catch (err) {
+        console.error("Error polling status:", err);
+      }
+    };
+
+    if (isReprocessing) {
+      intervalId = setInterval(checkStatus, 3000);
+    } else {
+      // Check once on mount
+      checkStatus();
+    }
+
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [boqId, isReprocessing, isDemo, toast]);
+
+  const handleReprocess = async (action: 'v2' | 'v3' | 'mapping' | 'excel') => {
+    const confirmMsg = "Esta acción sobreescribirá el trabajo actual. ¿Deseas continuar?";
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      setIsReprocessing(true);
+      setReprocessStatus('Iniciando...');
+      await reprocessJob(boqId, action);
+    } catch (err: any) {
+      setIsReprocessing(false);
+      toast({ title: 'Error', description: err.response?.data?.detail || err.message, variant: 'destructive' });
+    }
+  };
 
   useEffect(() => {
     async function loadData() {
@@ -178,6 +252,16 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
       setSaving(false);
     }
   };
+
+  if (isReprocessing) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
+        <Loader2 className="h-12 w-12 animate-spin mx-auto text-primary" />
+        <h2 className="text-xl font-semibold">Reprocesando Trabajo</h2>
+        <p className="text-muted-foreground">{reprocessStatus}</p>
+      </div>
+    );
+  }
 
   if (loading || !report) {
     return (
@@ -532,7 +616,35 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               Revise, corrija y confirme los mapeos para cada item del BoQ.
             </p>
           </div>
-          <div>
+          <div className="flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" disabled={saving}>
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Reprocesar
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel>Opciones de Reproceso</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => handleReprocess('v2')} className="cursor-pointer">
+                  <FileText className="h-4 w-4 mr-2" />
+                  Re-extraer V2 (Legacy)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleReprocess('v3')} className="cursor-pointer">
+                  <FileSpreadsheet className="h-4 w-4 mr-2" />
+                  Re-extraer V3 (Maestro)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleReprocess('mapping')} className="cursor-pointer">
+                  <Database className="h-4 w-4 mr-2" />
+                  Re-calcular Mapeo y RAG
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleReprocess('excel')} className="cursor-pointer">
+                  <FileSpreadsheet className="h-4 w-4 mr-2" />
+                  Regenerar Excel
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button onClick={handleSaveProgress} disabled={saving}>
               {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
               Guardar Progreso

@@ -86,3 +86,8 @@ export async function updateJobTitle(jobId: string, title: string): Promise<{ me
     const response = await api.patch(`/jobs/${jobId}/title`, { title });
     return response.data;
 }
+
+export async function reprocessJob(jobId: string, action: 'v2' | 'v3' | 'mapping' | 'excel'): Promise<{ message: string }> {
+    const response = await api.post(`/jobs/${jobId}/reprocess`, { action });
+    return response.data;
+}
