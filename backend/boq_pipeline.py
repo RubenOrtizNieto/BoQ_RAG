@@ -335,12 +335,32 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
         
         for sub_text in sub_queries_texts:
             # Re-calcular embedding si es un fragmento descompuesto
-            sub_vec = get_embedding(sub_text) if sub_text != v2_item['item_obj'].description else v2_vec
+            if sub_text != v2_item['item_obj'].description:
+                # RECOMPOSE VECTOR SYMMETRY: Envolver texto atómico con el contexto jerárquico V2
+                # Para evitar "Depresión de Vector" por comparar texto puro vs texto estructurado en V3
+                chap = v2_item.get('chapter_desc', '')
+                subchap = v2_item.get('subchapter_desc', '')
+                unit = getattr(v2_item['item_obj'], 'unit', '') or ""
+                
+                notes_text = f" | Notas: {v2_item['item_obj'].notes}" if getattr(v2_item['item_obj'], 'notes', None) else ""
+                chars_text = f" | Caracteristicas: {', '.join(v2_item['item_obj'].characteristics)}" if getattr(v2_item['item_obj'], 'characteristics', None) else ""
+                
+                rich_sub_text = (
+                    f"Capítulo: {chap} | "
+                    f"Subcapítulo: {subchap} | "
+                    f"Ítem: {sub_text} | "
+                    f"Unidad: {unit}"
+                    f"{notes_text}{chars_text}"
+                ).strip()
+                
+                sub_vec = get_embedding(rich_sub_text)
+            else:
+                sub_vec = v2_vec
             
             sub_candidates = find_top_k_candidates_hierarchical(
-                query_text=sub_text, # Usar el texto atómico para BM25
-                query_vec=sub_vec,   # Usar el vector atómico para Semántica
-                query_chapter=v2_item['chapter_desc'],
+                query_text=sub_text, # Usar el texto atómico para BM25 (es correcto, aísla palabras clave)
+                query_vec=sub_vec,   # Usar el vector RICO para Semántica
+                query_chapter=v2_item.get('chapter_desc', ''),
                 v3_items=v3_flat,
                 chapter_mapping=chapter_mapping,
                 v3_bm25_corpus=v3_bm25_corpus,

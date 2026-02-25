@@ -195,12 +195,21 @@ class TemplateFiller:
                 
                 # Insertar Native Excel Comments y Background rojo en caso de discordancia
                 from openpyxl.comments import Comment
-                if unit_warning:
+                if include_traceability:
+                    trace_comps = [f"{e['v2_id']} ({e['qty']} {e['unit']})" for e in grouped_traceability[v3_id]]
+                    if len(trace_comps) > 15:
+                        trace_summary = ", ".join(trace_comps[:15]) + f" y {len(trace_comps)-15} ítems más..."
+                    else:
+                        trace_summary = ", ".join(trace_comps)
+                        
+                    trace_str = f"Trazabilidad: Procede de {trace_summary}"
+                    if unit_warning:
+                        qty_cell.fill = PatternFill(start_color="FFFF0000", end_color="FFFF0000", fill_type="solid")
+                        trace_str = f"ALERTA: Discordancia de Unidades identificada entre Orígenes. Revisar suma.{unit_warning}\n\n" + trace_str
+                    qty_cell.comment = Comment(trace_str, "AI System")
+                elif unit_warning:
                     qty_cell.fill = PatternFill(start_color="FFFF0000", end_color="FFFF0000", fill_type="solid")
                     qty_cell.comment = Comment(f"ALERTA: Discordancia de Unidades identificada entre Orígenes. Revisar suma.{unit_warning}", "AI System")
-                elif include_traceability:
-                    trace_str = f"Trazabilidad: Procede de " + ", ".join([f"{e['v2_id']} ({e['qty']} {e['unit']})" for e in grouped_traceability[v3_id]])
-                    qty_cell.comment = Comment(trace_str, "AI System")
                 
             # Fill Weighted Average Price
             if 'price' in cols and data.price_count > 0:
@@ -224,7 +233,11 @@ class TemplateFiller:
                 if unit_warning:
                     trace_lines.append(unit_warning)
                 
-                for entry in trace_entries:
+                for idx, entry in enumerate(trace_entries):
+                    if idx >= 40:
+                        trace_lines.append(f"... ¡Y {len(trace_entries)-40} ítems adicionales resumidos! (Límite de excel superado)")
+                        break
+                        
                     line = f"- [{entry['v2_id']}] {entry['desc']} | Cant: {entry['qty']} {entry['unit']}"
                     if entry['price'] > 0:
                         line += f" | {entry['price']}€"

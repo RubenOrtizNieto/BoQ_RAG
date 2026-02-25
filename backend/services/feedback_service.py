@@ -1,6 +1,7 @@
 import os
 import json
 import numpy as np
+import threading
 from typing import Optional, List
 from models.boq_models import FeedbackDatabase, FeedbackCase, GlobalFeedbackRule, MatchResolution
 from services.vector_engine import get_embedding, tokenize_for_bm25
@@ -9,9 +10,25 @@ from rank_bm25 import BM25Plus
 FEEDBACK_DB_PATH = "boq_extractor_embeddings/outputs/feedback_memory.json"
 
 class FeedbackManager:
+    _instance = None
+    _init_lock = threading.Lock()
+
+    def __new__(cls, *args, **kwargs):
+        with cls._init_lock:
+            if cls._instance is None:
+                cls._instance = super(FeedbackManager, cls).__new__(cls)
+                cls._instance._initialized = False
+            return cls._instance
+
     def __init__(self):
-        self.db = self._load_db()
-        self._init_bm25_corpus()
+        with self.__class__._init_lock:
+            if getattr(self, '_initialized', False):
+                return
+            self._lock = threading.Lock()
+            self._pending_updates = 0
+            self.db = self._load_db()
+            self._init_bm25_corpus()
+            self._initialized = True
 
     def _init_bm25_corpus(self):
         if self.db.cases:
@@ -30,9 +47,10 @@ class FeedbackManager:
         return FeedbackDatabase()
 
     def save_db(self):
-        os.makedirs(os.path.dirname(FEEDBACK_DB_PATH), exist_ok=True)
-        with open(FEEDBACK_DB_PATH, "w", encoding="utf-8") as f:
-            f.write(self.db.model_dump_json(indent=2))
+        with self._lock:
+            os.makedirs(os.path.dirname(FEEDBACK_DB_PATH), exist_ok=True)
+            with open(FEEDBACK_DB_PATH, "w", encoding="utf-8") as f:
+                f.write(self.db.model_dump_json(indent=2))
 
     def add_feedback(
         self, 
@@ -63,9 +81,13 @@ class FeedbackManager:
         )
         self.db.cases.append(new_case)
         self.save_db()
-        # TODO: A gran escala (>10,000 casos), esta sincronización debería moverse 
-        # a BackgroundTasks de FastAPI para no bloquear la respuesta HTTP
-        self._init_bm25_corpus()
+        
+        # OFFLOAD COMPUTACIONAL: No reventar el Event Loop de FastAPI por cada click.
+        # Esperamos a que haya 10 updates encolados, o bien que se reinicie el worker.
+        self._pending_updates += 1
+        if self._pending_updates >= 10:
+            self._init_bm25_corpus()
+            self._pending_updates = 0
 
     def add_global_rule(self, description: str, context_keywords: List[str] = []):
         """Agrega una regla global aprendida."""
@@ -109,7 +131,7 @@ class FeedbackManager:
             denom = (np.linalg.norm(current_vec) * np.linalg.norm(case_vec))
             dense_score = np.dot(current_vec, case_vec) / denom if denom > 0 else 0
             
-            norm_bm25 = bm25_scores[idx] if bm25_scores is not None else 0.0
+            norm_bm25 = bm25_scores[idx] if bm25_scores is not None and idx < len(bm25_scores) else 0.0
             hybrid_score = (dense_score * (1.0 - bm25_weight)) + (norm_bm25 * bm25_weight)
             
             if hybrid_score >= threshold:

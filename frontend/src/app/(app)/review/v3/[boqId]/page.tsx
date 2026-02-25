@@ -130,7 +130,17 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
             const customList = customIds[uid].split(';').map(x => x.trim()).filter(x => x);
             destinations = customList.map(id => ({ v3_id: id, assigned_absolute_quantity: null }));
           } else {
-            destinations = (mappings[uid] || []).map(m => ({ v3_id: m.v3_id, assigned_absolute_quantity: m.qty === '' ? null : Number(m.qty) }));
+            const parseQty = (val: string) => {
+              if (!val) return null;
+              const parsed = parseFloat(val.replace(',', '.'));
+              if (isNaN(parsed)) return 0;
+              return Math.max(0, parsed);
+            };
+
+            destinations = (mappings[uid] || []).map(m => ({
+              v3_id: m.v3_id,
+              assigned_absolute_quantity: m.qty === '' ? null : parseQty(m.qty)
+            }));
           }
 
           corrections.push({

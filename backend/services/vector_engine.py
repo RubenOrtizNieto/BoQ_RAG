@@ -249,7 +249,7 @@ def find_top_k_candidates_hierarchical(
         # para que coincidencias parciales mediocres no se inflen a un 100% solo por ser el "mejor de los peores".
         max_score = np.max(raw_scores)
         significant_tokens = [t for t in tokenized_query if len(t) > 2 and t not in STOPWORDS_ES]
-        expected_max = len(significant_tokens) * 2.5
+        expected_max = len(significant_tokens) * 1.2
         denominator = max(max_score, expected_max, 10.0)
         bm25_scores = np.maximum(0, raw_scores) / denominator
     
@@ -276,7 +276,7 @@ def find_top_k_candidates_hierarchical(
                      combined_base_sim = UNIT_PENALTY_CAP
 
         # Bonus_Capítulo original (ahora puede convivir con el ID Bonus)
-        chapter_bonus = 0.15 if item['chapter_desc'] == mapped_chapter else 0.0
+        chapter_bonus = 0.15 if item.get('chapter_desc', '') == mapped_chapter else 0.0
         
         # Pilar 2: Afinidad Topológica (ID Bonus)
         id_bonus = 0.0
@@ -290,7 +290,7 @@ def find_top_k_candidates_hierarchical(
             neighbor_sims = []
             
             # Comparación con vecinos del V3
-            if idx > 0 and v3_items[idx-1]['chapter_desc'] == item['chapter_desc']:
+            if idx > 0 and v3_items[idx-1].get('chapter_desc', '') == item.get('chapter_desc', ''):
                 # Vecino anterior V3 (Solo si pertenece a la misma familia topológica)
                 v3_prev_vec = v3_items[idx-1]['embedding']
                 neighbor_sims.append(cosine_similarity(query_vec, v3_prev_vec))

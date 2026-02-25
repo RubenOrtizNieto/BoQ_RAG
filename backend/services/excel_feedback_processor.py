@@ -170,7 +170,15 @@ class ExcelFeedbackProcessor:
                             f"Unidad: {v2_unit or ''}"
                         ).strip()
 
-                        for target_id in analysis.suggested_v3_ids:
+                        import re
+                        valid_ids = []
+                        for tid in analysis.suggested_v3_ids:
+                            tid_clean = str(tid).strip()
+                            # Validar topología estructural aproximada (Alfanumérico, puntos, guiones. Sin espacios).
+                            if re.match(r'^[\w\.\-]+$', tid_clean) and len(tid_clean) < 40:
+                                valid_ids.append(tid_clean)
+
+                        for target_id in valid_ids:
                             self.feedback_manager.add_feedback(
                                 v2_text=rich_context,
                                 v3_id=target_id,
