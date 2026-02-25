@@ -1,0 +1,23 @@
+{
+  "v2_item_id": "2.1",
+  "v2_description": "Error en procesamiento",
+  "v2_full_item": {
+    "item_number": "2.1",
+    "description": "Muro de ladrillo perforado",
+    "unit": "m2",
+    "quantity": 1.0,
+    "unit_price": 10.0,
+    "total_price": 10.0,
+    "notes": "Espesor 12cm",
+    "characteristics": [
+      "Acustico"
+    ]
+  },
+  "best_match_v3_id": null,
+  "historical_match_used": false,
+  "global_rule_used": false,
+  "v2_chapter": "",
+  "v2_subchapter": "",
+  "top_5_suggestions": [],
+  "thought_trace": null
+}

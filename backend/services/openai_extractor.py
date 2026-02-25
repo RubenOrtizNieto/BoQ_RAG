@@ -193,6 +193,8 @@ Para calcular el score (0.0 a 1.0), DEBES evaluar holísticamente:
 2. **Coincidencia Semántica y Técnica**: Descripción y Unidad coinciden.
 3. **Contexto Espacial**: Si los vecinos confirman el oficio -> Aumenta confianza (+0.1-0.2). Si contradicen -> Reduce confianza o descarta.
 
+**REGLA CRÍTICA DE RESULTADOS**: ES COMPLETAMENTE OBLIGATORIO que devuelvas EXACTAMENTE TODOS LOS CANDIDATOS PROVISTOS en el array `top_5_suggestions`. Aunque tengas un grado de certeza del 100% sobre el ganador, NO RECORTES LA LISTA. Evalúa brevemente por qué rechazas a los perdedores.
+
 Responde ÚNICAMENTE con JSON en este formato exacto:
 {{
     "thought_trace": "Tu razonamiento paso a paso aquí (Obligatorio)...",
@@ -202,7 +204,7 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
         {{
             "v3_item_id": "id",
             "v3_description": "La descripción original LIMPIA del candidato, sin el ID, sin la Unidad, sin scores ni etiquetas <Prev/Next>",
-            "reasoning": "explicación detallada justificando la elección de este rango. Si usas un precedente, explica POR QUÉ aplica a este caso."
+            "reasoning": "explicación detallada justificando la elección de este rango o explicando por qué se descarta frente al ganador."
         }}
     ]
 }}
@@ -223,14 +225,20 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
         
         # Reconstruir MatchSuggestions preservando el contexto espacial original y agregando el objeto completo
         suggestions = []
+        included_ids = set()
+        
         for s in result.get("top_5_suggestions", []):
-            original_cand = candidates_lookup.get(s['v3_item_id'])
+            item_id = s.get('v3_item_id')
+            if not item_id:
+                continue
+                
+            original_cand = candidates_lookup.get(item_id)
             
             # Crear MatchSuggestion, priorizando la descripción original completa sobre la truncada que devuelve el LLM
             v3_desc_full = original_cand['desc'] if original_cand and 'desc' in original_cand else s.get('v3_description', '')
             
             ms = MatchSuggestion(
-                v3_item_id=s['v3_item_id'],
+                v3_item_id=item_id,
                 v3_description=v3_desc_full,
                 v3_full_item=original_cand.get('item_obj') if original_cand else None, # Inyectar objeto completo
                 v3_chapter=original_cand.get('chapter', "") if original_cand else "",
@@ -265,6 +273,41 @@ Responde ÚNICAMENTE con JSON en este formato exacto:
                     )
             
             suggestions.append(ms)
+            included_ids.add(item_id)
+            
+        # NUEVO: FALLBACK DE SEGURIDAD
+        # Garantizar que se muestren absolutamente todos los candidatos provistos originalmente
+        # Por si el LLM decide desobedecer la directiva estricta de "NO RECORTES LA LISTA"
+        for cand in candidates:
+            if cand['id'] not in included_ids:
+                ms = MatchSuggestion(
+                    v3_item_id=cand['id'],
+                    v3_description=cand['desc'],
+                    v3_full_item=cand.get('item_obj'),
+                    v3_chapter=cand.get('chapter', ""),
+                    v3_subchapter=cand.get('subchapter', ""),
+                    score=cand.get('score', 0.0),
+                    score_components=cand.get('components'),
+                    reasoning="[Fallback Vectorial] El modelo de IA omitió analizar este candidato debido a su baja relevancia comparativa. Se restaura para revisión manual.",
+                    source="Vector"
+                )
+                
+                # Restaurar vecinos
+                if cand.get('prev_item'):
+                    prev_data = cand['prev_item']
+                    ms.prev_item = NeighborContext(
+                        id=prev_data['id'], description=prev_data['description'],
+                        unit=prev_data['unit'], chapter=prev_data.get('chapter', ""),
+                        subchapter=prev_data.get('subchapter', "")
+                    )
+                if cand.get('next_item'):
+                    next_data = cand['next_item']
+                    ms.next_item = NeighborContext(
+                        id=next_data['id'], description=next_data['description'],
+                        unit=next_data['unit'], chapter=next_data.get('chapter', ""),
+                        subchapter=next_data.get('subchapter', "")
+                    )
+                suggestions.append(ms)
         
         return ItemMapping(
             v2_item_id=v2_item_ctx['id'],

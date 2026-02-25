@@ -1,6 +1,32 @@
 from typing import List, Dict
 from models.boq_models import BoQ, BoQChapter, BoQSubchapter, BoQItem
 
+def match_entity(e1, e2):
+    """
+    Match two entities (chapter or subchapter) based on both number and description.
+    Fallback to description match if number is missing.
+    """
+    n1 = getattr(e1, 'chapter_number', getattr(e1, 'subchapter_number', '')).strip()
+    n2 = getattr(e2, 'chapter_number', getattr(e2, 'subchapter_number', '')).strip()
+    desc1 = getattr(e1, 'description', '').strip().lower()
+    desc2 = getattr(e2, 'description', '').strip().lower()
+    
+    # 1. Si ambos tienen el mismo número no numérico o válido
+    if n1 and n2 and n1 == n2:
+        # Si además tienen descripciones y no se parecen en nada, NO es la misma entidad
+        # (Para evitar que un Cap 8 mal numerado como "1" se mezcle con el Cap "1" real)
+        if desc1 and desc2 and desc1 != desc2:
+            if desc1 not in desc2 and desc2 not in desc1:
+                return False
+        return True
+    
+    # 2. Si las descripciones son idénticas, asume que es el mismo aunque falte un número
+    if desc1 and desc2 and desc1 == desc2:
+        return True
+        
+    return False
+
+
 def merge_boq_structures(master_boq: BoQ, partial_boq: BoQ) -> BoQ:
     """
     Fusiona un BoQ parcial en el BoQ maestro.
@@ -15,14 +41,14 @@ def merge_boq_structures(master_boq: BoQ, partial_boq: BoQ) -> BoQ:
         return master_boq
 
     for p_chap in partial_boq.chapters:
-        m_chap = next((c for c in master_boq.chapters if c.chapter_number == p_chap.chapter_number), None)
+        m_chap = next((c for c in master_boq.chapters if match_entity(c, p_chap)), None)
         
         if not m_chap:
             # Si el backend detectó un "Continuación" que coincida en nombre o en número, lo anexamos nuevo
             master_boq.chapters.append(p_chap)
         else:
             for p_sub in p_chap.subchapters:
-                m_sub = next((s for s in m_chap.subchapters if s.subchapter_number == p_sub.subchapter_number), None)
+                m_sub = next((s for s in m_chap.subchapters if match_entity(s, p_sub)), None)
                 
                 if not m_sub:
                     m_chap.subchapters.append(p_sub)
