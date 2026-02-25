@@ -4,11 +4,10 @@ import re
 import uuid
 import numpy as np
 import pdfplumber
-from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm, extract_boq_from_visual_json
+from services.openai_extractor import extract_partial_boq, refine_mapping_with_llm
 from services.boq_utils import merge_boq_structures, flatten_boq_items
 from services.vector_engine import get_embedding, get_embeddings_batch, find_top_k_candidates_hierarchical, tokenize_for_bm25
 from services.feedback_service import FeedbackManager
-from services.excel_visual_parser import ExcelVisualParser
 from models.boq_models import BoQ, MappingReport
 from rank_bm25 import BM25Plus
 
@@ -129,106 +128,6 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 150, overlap: int = 3
     
     return full_boq
 
-def process_excel_in_chunks(excel_path: str, chunk_size: int = 40, save_path: str = None) -> BoQ:
-    """
-    Procesa un archivo Excel aprovechando su metadata visual para evitar la pérdida
-    de jerarquía mediante conversión a PDF.
-    
-    1. Usa ExcelVisualParser para obtener filas con marcas de estilo (negrita, sangría)
-    2. Divide las filas en bloques lógicos.
-    3. Envía el JSON de cada bloque a `extract_boq_from_visual_json`.
-    4. Ensambla y devuelve un único modelo BoQ.
-    """
-    print(f"\n[INFO] Procesando Excel por filas visuales (Chunk: {chunk_size}): {excel_path}")
-    full_boq = BoQ(chapters=[])
-    
-    try:
-        parser = ExcelVisualParser(excel_path)
-        sheet_names = parser.get_sheet_names()
-    except Exception as e:
-        print(f"   [ERROR CRITICO] Fallo al inicializar ExcelVisualParser: {e}")
-        raise
-        
-    if not sheet_names:
-        sheet_names = [None] # Intenta leer la hoja activa por defecto
-        
-    for sheet_name in sheet_names:
-        if sheet_name:
-            print(f"\n   [INFO] Parseando hoja: {sheet_name}")
-            
-        try:
-            all_rows = parser.parse(sheet_name)
-        except Exception as e:
-            print(f"   [ERROR] Fallo al parsear hoja {sheet_name}: {e}")
-            continue
-            
-        total_rows = len(all_rows)
-        if total_rows == 0:
-            print(f"   [WARN] La hoja {sheet_name} parece estar vacía o sin formato tabular reconocible.")
-            continue
-            
-        print(f"   [INFO] Filas de datos útiles extraídas: {total_rows}.")
-        
-        # Estado de contexto continuo por hoja
-        last_chapter = None
-        last_subchapter = None
-        
-        i = 0
-        chunk_idx = 1
-        overlap = 2 # Solapar filas ayuda al modelo a no perder contexto de jerarquía
-        
-        while i < total_rows:
-            end = min(i + chunk_size, total_rows)
-            chunk_rows = all_rows[i:end]
-            
-            chunk_json = json.dumps(chunk_rows, ensure_ascii=False)
-            print(f"   [INFO] Bloque {chunk_idx}: Filas {i} a {end} (Enviando JSON al LLM...)")
-            
-            try:
-                partial_boq = extract_boq_from_visual_json(
-                    chunk_json,
-                    previous_chapter=last_chapter,
-                    previous_subchapter=last_subchapter
-                )
-                
-                # PROCESAMIENTO DE VARIANTES (SUFFIXES)
-                from services.boq_utils import process_suffix_variants
-                partial_boq = process_suffix_variants(partial_boq)
-                
-                # Actualizar memoria de contexto
-                if partial_boq.chapters:
-                    last_chapter = partial_boq.chapters[-1].description
-                    if partial_boq.chapters[-1].subchapters:
-                        last_subchapter = partial_boq.chapters[-1].subchapters[-1].description
-                    else:
-                        last_subchapter = None
-                        
-                full_boq = merge_boq_structures(full_boq, partial_boq)
-            except Exception as e:
-                print(f"   [ERROR] Procesando bloque LLM en hoja {sheet_name}: {e}")
-            
-            if end >= total_rows:
-                break
-                
-            i += (chunk_size - overlap)
-            chunk_idx += 1
-    
-    # Guardar el BoQ extraído
-    if save_path:
-        output_file = save_path
-    else:
-        output_file = os.path.join(OUTPUT_DIR, os.path.basename(excel_path) + ".json")
-        
-    out_dir = os.path.dirname(output_file)
-    if out_dir:
-        os.makedirs(out_dir, exist_ok=True)
-    with open(output_file, "w", encoding="utf-8") as f:
-        f.write(full_boq.model_dump_json(indent=2))
-    
-    print(f"   [SUCCESS] BoQ guardado en: {output_file}")
-    
-    return full_boq
-
 def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
     """
     Alinea los capítulos de V2 con V3 usando similitud semántica.
@@ -298,14 +197,7 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
     # 1. Extracción de V2 (Legacy)
     print("\n[1/5] EXTRACCIÓN DE V2 (LEGACY)")
     v2_json_path = os.path.join(output_dir, "v2_boq.json") if output_dir else None
-    
-    if v2_path.endswith(".pdf"):
-        boq_v2 = process_pdf_in_chunks(v2_path, save_path=v2_json_path)
-    elif v2_path.endswith((".xlsx", ".xls", ".xlsm")):
-        boq_v2 = process_excel_in_chunks(v2_path, save_path=v2_json_path)
-    else:
-        print(f"[ERROR] Archivo V2 no soportado: {v2_path}")
-        return None
+    boq_v2 = process_pdf_in_chunks(v2_path, save_path=v2_json_path)
     
     # 2. Extracción de V3 (Maestro/Template)
     print("\n[2/5] GESTIÓN DE TEMPLATE V3 (MAESTRO)")
@@ -352,14 +244,7 @@ def run_full_pipeline(v2_path: str, v3_path: str, technology: str = "PV", output
 
     # B. Si no existe o falló, procesamos exhaustivamente
     if not boq_v3:
-        if proc_path.endswith(".pdf"):
-            boq_v3 = process_pdf_in_chunks(proc_path, save_path=target_json)
-        elif proc_path.endswith((".xlsx", ".xls", ".xlsm")):
-            boq_v3 = process_excel_in_chunks(proc_path, save_path=target_json)
-        else:
-            print(f"[ERROR] Formato V3 no soportado: {proc_path}")
-            return None
-            
+        boq_v3 = process_pdf_in_chunks(proc_path, save_path=target_json)
         # Si, aún pidiendo que procese, retorna algo inválido o vacío:
         if not boq_v3:
              print("[ERROR] Fallo estrepitoso generando o cargando BoQ V3")
