@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useDataMode } from '@/contexts/data-mode-context';
-import { getJobReportConfig, API_BASE_URL, updateJobTitle, reprocessJob, getJobStatus } from '@/lib/api';
+import { getJobReportConfig, API_BASE_URL, updateJobTitle, reprocessJob, getJobStatus, getJobResult } from '@/lib/api';
 import { mockMappingReport } from '@/lib/mock-data';
 import axios from 'axios';
 import { JobHierarchy } from '@/components/boq/JobHierarchy';
@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
-import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle, Pencil, RefreshCw, FileText, FileSpreadsheet, Database } from 'lucide-react';
+import { Loader2, Save, Check, XCircle, CornerDownRight, CheckCircle, Pencil, RefreshCw, FileText, FileSpreadsheet, Database, Download } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { ItemMapping } from '@/types/job';
@@ -34,6 +34,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
+  const [errorText, setErrorText] = useState<string>("");
 
   const [selectedItemUid, setSelectedItemUid] = useState<string | null>(null);
 
@@ -148,6 +149,7 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
       } catch (err: any) {
         console.error(err);
         toast({ title: 'Error', variant: 'destructive', description: err.message || 'No se pudo cargar el BoQ' });
+        setErrorText(err.message || 'No se pudo cargar el reporte de mappings. Es posible que el procesamiento haya fallado al extraer los datos o generar la plantilla.');
       } finally {
         setLoading(false);
       }
@@ -253,12 +255,51 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
     }
   };
 
+  const handleDownload = async () => {
+    try {
+      toast({ title: 'Descargando...', description: 'Preparando archivo Excel...' });
+      const blob = await getJobResult(boqId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      a.download = report?.project_title ? `Limpio_${report.project_title.replace(/\s+/g, '_')}.xlsx` : `BoQ_Result_${boqId}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast({ title: 'Error de descarga', description: err.response?.data?.detail || 'No se pudo generar o descargar el archivo Excel actual. Revisa que el trabajo no haya fallado.', variant: 'destructive' });
+    }
+  };
+
   if (isReprocessing) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
         <Loader2 className="h-12 w-12 animate-spin mx-auto text-primary" />
         <h2 className="text-xl font-semibold">Reprocesando Trabajo</h2>
         <p className="text-muted-foreground">{reprocessStatus}</p>
+      </div>
+    );
+  }
+
+  if (!loading && errorText) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh] p-4">
+        <div className="flex flex-col items-center justify-center gap-6 max-w-lg mx-auto text-center bg-white p-8 rounded-xl border border-red-100 shadow-sm">
+          <XCircle className="h-16 w-16 text-destructive mb-2" />
+          <h2 className="text-2xl font-bold text-slate-800">Error al Cargar Resultados</h2>
+          <p className="text-muted-foreground">{errorText}</p>
+          <Separator className="w-full my-2" />
+          <div className="flex flex-col sm:flex-row gap-3 w-full">
+            <Button variant="outline" className="flex-1" onClick={() => window.location.reload()}>
+              <RefreshCw className="h-4 w-4 mr-2" /> Reintentar
+            </Button>
+            <Button onClick={handleDownload} className="flex-1 bg-slate-800 hover:bg-slate-900">
+              <Download className="h-4 w-4 mr-2" /> Ver Excel Parcial
+            </Button>
+          </div>
+          <p className="text-xs text-slate-400 mt-2">Puedes tratar de descargar la versión parcial del Excel incluso si el mapeo falló, o revisar los logs del servidor.</p>
+        </div>
       </div>
     );
   }
@@ -535,9 +576,13 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
               key="confirm-selection"
               size="lg"
               className="w-full"
-              // Disable if no mapping selected, or if any mapping is missing quantity
-              disabled={!mappings[uid] || mappings[uid].length === 0 || mappings[uid].some(m => !m.qty || m.qty === "0" || m.qty === "")}
+              disabled={!mappings[uid] || mappings[uid].length === 0}
               onClick={() => {
+                const missingQty = mappings[uid].some(m => !m.qty || m.qty === "0" || m.qty === "");
+                if (missingQty) {
+                  const confirmMsg = "Has seleccionado sugerencias sin indicar una cantidad específica.\nAsegúrate de repartir las cantidades correctamente.\n\nAl continuar sin cantidad, se asignará el 100% de la cantidad original.\n\n¿Deseas confirmar de todos modos?";
+                  if (!window.confirm(confirmMsg)) return;
+                }
                 setStatuses(p => ({ ...p, [uid]: 'confirmed' }));
                 toast({ title: 'Mapeo Confirmado', description: `Item mapeado a ${mappings[uid].map(m => m.v3_id).join(', ')}.` });
               }}>
@@ -617,6 +662,10 @@ export default function BoQDetailPage({ params }: { params: Promise<{ boqId: str
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={handleDownload} disabled={saving} className="bg-slate-100 hover:bg-slate-200 text-slate-700">
+              <Download className="h-4 w-4 mr-2" />
+              Descargar Excel
+            </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" disabled={saving}>

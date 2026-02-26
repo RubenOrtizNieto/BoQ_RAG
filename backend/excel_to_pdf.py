@@ -69,22 +69,23 @@ def convert_excel_to_pdf(input_excel_path, output_pdf_path, enable_validation=Tr
         try:
             from services.pdf_validator import validate_conversion
             print("\n🔍 Validando conversión...")
-            validation = validate_conversion(abs_input, abs_output)
-            result['validation'] = validation
+            validation_res = validate_conversion(abs_input, abs_output)
+            result['validation'] = validation_res
             
-            print(validation['report'])
-            if not validation['is_valid']:
-                print("\n⚠️ ADVERTENCIA: La validación detectó problemas.")
-                print("   El PDF fue generado pero puede tener pérdida de datos.")
+            if isinstance(validation_res, dict) and 'report' in validation_res:
+                print(validation_res['report'])
+                if not validation_res.get('is_valid', False):
+                    print("\n⚠️ ADVERTENCIA: La validación detectó problemas.")
+                    print("   El PDF fue generado pero puede tener pérdida de datos.")
         except Exception as e:
             print(f"\n⚠️ No se pudo completar la validación: {e}")
-            result['validation'] = {'error': str(e)}
+            result['validation_error'] = str(e)
 
     return result
 
 
 def _convert_aspose(abs_input, abs_output):
-    """Versión multiplataforma usando Aspose.Cells"""
+    """Versión multiplataforma usando Aspose.Cells con pre-procesado avanzado."""
     if Workbook is None:
         raise ImportError("Aspose.Cells no está instalado. Usa: pip install aspose-cells")
    
@@ -92,50 +93,87 @@ def _convert_aspose(abs_input, abs_output):
 
     for i in range(workbook.getWorksheets().getCount()):
         sheet = workbook.getWorksheets().get(i)
+        cells = sheet.getCells()
 
-        # Desocultar TODAS las filas y columnas
-        cells_collection = sheet.getCells()
+        # 1. TRATAMIENTO DE CELDAS UNIFICADAS (MULTIPLICACIÓN)
+        merged_cells = sheet.getCells().getMergedCells()
+        if merged_cells and merged_cells.getCount() > 0:
+            print(f"   [INFO] Procesando {merged_cells.getCount()} áreas combinadas en '{sheet.getName()}'...")
+            
+            # Copiamos la lista de áreas para evitar problemas de modificación en loop
+            areas = []
+            for j in range(merged_cells.getCount()):
+                areas.append(merged_cells.get(j))
+            
+            for area in areas:
+                first_row = area.getStartRow()
+                first_col = area.getStartColumn()
+                row_count = area.getRowCount()
+                col_count = area.getColumnCount()
+                
+                # Obtener valor de la celda principal
+                value = cells.get(first_row, first_col).getValue()
+                style = cells.get(first_row, first_col).getStyle()
+                
+                # Desunir área
+                cells.unMerge(first_row, first_col, row_count, col_count)
+                
+                # Multiplicación Inteligente (Solo Vertical)
+                if value is not None:
+                    if row_count > 1 and col_count == 1:
+                        # Rango vertical puro: multiplicar en todas las filas
+                        for r in range(first_row, first_row + row_count):
+                            cells.get(r, first_col).setValue(value)
+                            cells.get(r, first_col).setStyle(style)
+                    else:
+                        # Rango horizontal o matriz: Solo mantener el valor en la primera columna
+                        # de cada fila, dejando las demás vacías para no ensuciar el Markdown
+                        cells.get(first_row, first_col).setValue(value)
+                        cells.get(first_row, first_col).setStyle(style)
+                        # No llenamos el resto de las columnas horizontales
+
+        # 2. LIMPIEZA Y VISIBILIDAD
+        cells.deleteBlankRows()
+        cells.deleteBlankColumns()
        
-        # Limpiar filas y columnas vacías para reducir la altura de la página final si hay suciedad
-        cells_collection.deleteBlankRows()
-        cells_collection.deleteBlankColumns()
+        max_data_row = cells.getMaxDataRow()
+        max_data_col = cells.getMaxDataColumn()
        
-        max_data_row = cells_collection.getMaxDataRow()
-        max_data_col = cells_collection.getMaxDataColumn()
-       
-        # Desocultar filas
+        # Desocultar todo para asegurar extracción
         for r in range(max_data_row + 1):
-            row = cells_collection.getRows().get(r)
-            if row is not None:
-                row.setHidden(False)
-       
-        # Desocultar columnas
+            cells.getRows().get(r).setHidden(False)
         for c in range(max_data_col + 1):
-            col = cells_collection.getColumns().get(c)
-            if col is not None:
-                col.setHidden(False)
+            cells.getColumns().get(c).setHidden(False)
 
-        # Configuración de página
+        # 3. CONFIGURACIÓN ESTRUCTURAL (PAGE SETUP)
         page_setup = sheet.getPageSetup()
-       
-        # Eliminar área de impresión
         page_setup.setPrintArea("")
-       
-        # Configurar ajuste de página
+        
+        # Repetir encabezados (Heurística: Filas 1-2 suelen ser headers)
+        if max_data_row > 5:
+             page_setup.setPrintTitleRows("$1:$2")
+        
+        # Orientación inteligente: Si es ancho (>8 cols), usar Landscape (Horizontal)
+        if max_data_col >= 8:
+            page_setup.setOrientation(PageOrientationType.LANDSCAPE)
+            print(f"   [INFO] Hoja '{sheet.getName()}' detectada como ancha. Usando Landscape.")
+        else:
+            page_setup.setOrientation(PageOrientationType.PORTRAIT)
+
         page_setup.setZoom(100)
         page_setup.setFitToPagesWide(1)
-        page_setup.setFitToPagesTall(1) # Estrictamente 1 página de alto
+        page_setup.setFitToPagesTall(0) # 0 = Ilimitado alto (evita compresión extrema)
         page_setup.setCenterHorizontally(True)
-        page_setup.setCenterVertically(False)
-        page_setup.setOrientation(PageOrientationType.PORTRAIT)
 
-    # Opciones de guardado PDF
+    # 4. EXPORTACIÓN
     options = PdfSaveOptions()
     options.setAllColumnsInOnePagePerSheet(True)
-    options.setOnePagePerSheet(False)
-
+    
+    # Asegurar que se calculen fórmulas antes de guardar
+    workbook.calculateFormula()
+    
     workbook.save(abs_output, options)
-    print(f"✅ Conversión completada (Aspose): {abs_output}")
+    print(f"✅ Conversión completada (Aspose + Pre-procesado): {abs_output}")
     return True
 
 
@@ -159,44 +197,76 @@ def _convert_windows_com(abs_input, abs_output):
         for ws in wb.Sheets:
             # --- ESCUDOS DEFENSIVOS PARA COM ---
             try:
-                ws.Unprotect() # Desproteger hoja si no tiene contraseña fuerte
-            except Exception: pass
-            
-            try:
+                ws.Unprotect()
                 if ws.AutoFilterMode:
-                    ws.AutoFilterMode = False # Quitar filtros
+                    ws.AutoFilterMode = False
+                ws.Outline.ShowLevels(RowLevels=8, ColumnLevels=8)
             except Exception: pass
             
+            # --- 1. TRATAMIENTO DE CELDAS UNIFICADAS (MULTIPLICACIÓN) ---
             try:
-                ws.Outline.ShowLevels(RowLevels=8, ColumnLevels=8) # Desplegar agrupaciones
-            except Exception: pass
-            
-            # --- FIN ESCUDOS ---
+                merged_ranges = []
+                # Buscamos celdas combinadas en el rango usado
+                used_range = ws.UsedRange
+                for cell in used_range:
+                    if cell.MergeCells:
+                        # Para cada celda, si es parte de una unión, obtenemos el área completa
+                        area = cell.MergeArea
+                        if area.Address not in [r.Address for r in merged_ranges]:
+                            merged_ranges.append(area)
+                
+                if merged_ranges:
+                    print(f"   [INFO] Procesando {len(merged_ranges)} áreas combinadas en '{ws.Name}'...")
+                    for area in merged_ranges:
+                        val = area.Cells(1,1).Value
+                        row_count = area.Rows.Count
+                        col_count = area.Columns.Count
 
-            # Desocultar TODAS las filas y columnas (De forma segura)
+                        # Desunir primero
+                        if val is not None:
+                            area.UnMerge()
+                            
+                            # Multiplicación Inteligente (Solo Vertical)
+                            if row_count > 1 and col_count == 1:
+                                # Rango vertical puro
+                                for r in range(1, row_count + 1):
+                                    area.Cells(r, 1).Value = val
+                            else:
+                                # Restaurar solo la primera celda
+                                area.Cells(1, 1).Value = val
+            except Exception as e:
+                print(f"   [WARN] Error procesando Merged Cells en COM: {e}")
+
+            # --- 2. VISIBILIDAD ---
             try:
                 ws.Cells.EntireRow.Hidden = False
                 ws.Cells.EntireColumn.Hidden = False
-            except Exception as e:
-                print(f"   [WARN] No se pudo desocultar completamente la hoja '{ws.Name}' (Protegida/Compleja). Continuará con visibilidad actual.")
+            except Exception: pass
 
-            # Eliminar área de impresión
+            # --- 3. PAGE SETUP ---
             ws.PageSetup.PrintArea = ""
-
-            # IMPORTANTE: Primero resetear Zoom para poder usar FitToPages
             ws.PageSetup.Zoom = False
-            
-            # Ahora configurar FitToPages
             ws.PageSetup.FitToPagesWide = 1
-            ws.PageSetup.FitToPagesTall = 1 # Estrictamente 1 página de alto
+            ws.PageSetup.FitToPagesTall = False # Ilimitado alto
             
-            # Otras configuraciones
+            # Orientación inteligente
+            if ws.UsedRange.Columns.Count >= 8:
+                ws.PageSetup.Orientation = 2 # 2 = Landscape
+                print(f"   [INFO] Hoja '{ws.Name}' detectada como ancha. Usando Landscape.")
+            else:
+                ws.PageSetup.Orientation = 1 # 1 = Portrait
+                
+            # Repetir encabezados (Filas 1-2)
+            if ws.UsedRange.Rows.Count > 5:
+                ws.PageSetup.PrintTitleRows = "$1:$2"
+
             ws.PageSetup.CenterHorizontally = True
-            ws.PageSetup.CenterVertically = False
-            ws.PageSetup.Orientation = 1  # 1 = Portrait
 
         if os.path.exists(abs_output):
             os.remove(abs_output)
+            
+        # Asegurar cálculo
+        excel.Calculate()
             
         # Exportar a PDF (0 = xlTypePDF)
         wb.ExportAsFixedFormat(
@@ -204,11 +274,11 @@ def _convert_windows_com(abs_input, abs_output):
             Filename=abs_output,
             Quality=0,                   # xlQualityStandard
             IncludeDocProperties=True,
-            IgnorePrintAreas=True,       # Ignorar áreas de impresión definidas
+            IgnorePrintAreas=True,
             OpenAfterPublish=False
         )
 
-        print(f"✅ Conversión completada (COM): {abs_output}")
+        print(f"✅ Conversión completada (COM + Pre-procesado): {abs_output}")
         return True
 
     except Exception as e:
@@ -273,9 +343,11 @@ if __name__ == "__main__":
     print("\n--- RESULTADO ---")
     if result.get('success'):
         print("✅ Conversión exitosa")
-        if 'validation' in result and result['validation'].get('is_valid'):
-            print(f"✅ Validación: OK ({result['validation'].get('data_loss_percentage', 0):.1f}% pérdida)")
-        elif 'validation' in result:
-            print(f"⚠️ Validación: PROBLEMAS DETECTADOS")
+        val = result.get('validation')
+        if isinstance(val, dict):
+            if val.get('is_valid'):
+                print(f"✅ Validación: OK ({val.get('data_loss_percentage', 0):.1f}% pérdida)")
+            else:
+                print(f"⚠️ Validación: PROBLEMAS DETECTADOS")
     else:
         print("❌ Conversión falló")

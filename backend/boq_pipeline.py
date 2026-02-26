@@ -17,79 +17,139 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 # Instancia global del feedback
 feedback_manager = FeedbackManager()
 
-def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 150, overlap: int = 30, save_path: str = None) -> BoQ:
+import pymupdf4llm
+
+def _prune_markdown_empty_columns(md_text: str) -> str:
+    """Elimina columnas de tablas Markdown que están completamente vacías para ahorrar tokens."""
+    lines = md_text.split('\n')
+    new_lines = []
+    
+    in_table = False
+    table_lines = []
+    
+    def process_table(t_lines):
+        if not t_lines: return []
+        parsed_rows = []
+        max_cols = 0
+        for line in t_lines:
+            cols = [col.strip() for col in line.strip().strip('|').split('|')]
+            parsed_rows.append(cols)
+            max_cols = max(max_cols, len(cols))
+            
+        empty_col_indices = set(range(max_cols))
+        
+        for r_idx, row in enumerate(parsed_rows):
+            if all(c.replace('-', '').replace(':', '').strip() == '' for c in row) and r_idx == 1:
+                continue
+            for c_idx, val in enumerate(row):
+                if val != '' and val != ' ':
+                    if c_idx in empty_col_indices:
+                        empty_col_indices.remove(c_idx)
+                        
+        if len(empty_col_indices) == 0:
+            return t_lines
+            
+        new_t_lines = []
+        for row in parsed_rows:
+            new_row = []
+            for c_idx, val in enumerate(row):
+                if c_idx not in empty_col_indices:
+                    new_row.append(val)
+            # Evitar crear tablas vacías
+            if any(c.strip() for c in new_row if c.replace('-', '').replace(':', '').strip()):
+                new_t_lines.append("| " + " | ".join(new_row) + " |")
+            elif all(c.replace('-', '').replace(':', '').strip() == '' for c in new_row):
+                 new_t_lines.append("| " + " | ".join(new_row) + " |")
+        return new_t_lines
+
+    for line in lines:
+        if line.strip().startswith('|'):
+            in_table = True
+            table_lines.append(line)
+        else:
+            if in_table:
+                new_lines.extend(process_table(table_lines))
+                table_lines = []
+                in_table = False
+            new_lines.append(line)
+            
+    if in_table:
+        new_lines.extend(process_table(table_lines))
+        
+    return '\n'.join(new_lines)
+
+
+def process_pdf_page_by_page(pdf_path: str, save_path: str = None) -> BoQ:
     """
-    Procesa un PDF extrayendo todo el texto y dividiéndolo en fragmentos (líneas) con solapamiento,
-    manteniendo el contexto entre fragmentos.
-    
-    Args:
-        pdf_path: Ruta al archivo PDF
-        chunk_size: Número de líneas de texto por chunk
-        overlap: Número de líneas a solapar entre chunks
-        save_path: Ruta completa para guardar el JSON resultante
-    
-    Returns:
-        BoQ completo extraído del PDF
+    Procesa un PDF página por página usando pymupdf4llm para obtener Markdown estructurado.
+    Mantiene el contexto jerárquico entre páginas.
     """
-    full_boq = BoQ(project_name="Extracción Incremental", chapters=[])
+    full_boq = BoQ(project_name="Extracción Estructurada Markdown", chapters=[])
     
-    print(f"\n[INFO] Procesando PDF por líneas (Chunk Size: {chunk_size}, Overlap: {overlap}): {pdf_path}")
-    
-    all_text_lines = []
+    print(f"\n[INFO] Procesando PDF con pymupdf4llm (Markdown): {pdf_path}")
     
     try:
-        with pdfplumber.open(pdf_path) as pdf:
-            total_pages = len(pdf.pages)
-            print(f"   [INFO] Extrayendo texto de {total_pages} páginas...")
-            
-            for page in pdf.pages:
-                # Extraer texto principal
-                text = page.extract_text()
-                if text:
-                    all_text_lines.extend(text.splitlines())
-                
-                # Extraer tablas adicionales no capturadas bien por extract_text
-                tables = page.extract_tables()
-                if tables:
-                    for table in tables:
-                        for row in table:
-                            if row:
-                                # Filtrar posibles Nones en celdas
-                                cols = [str(c).replace('\n', ' ') for c in row if c is not None]
-                                if cols:
-                                    all_text_lines.append(" | ".join(cols))
+        md_text = pymupdf4llm.to_markdown(pdf_path)
+        
+        pages = md_text.split("\n\n---\n\n")
+        if len(pages) == 1:
+             pages = md_text.split("\n\f\n")
+             
+        print(f"   [INFO] Documento convertido a Markdown. Detectadas aprox {len(pages)} secciones/páginas.")
+        
     except Exception as e:
-        print(f"   [ERROR CRITICO] Fallo al abrir o leer el PDF con pdfplumber: {e}")
+        print(f"   [ERROR CRITICO] Fallo al convertir PDF a Markdown: {e}")
         raise
         
-    total_lines = len(all_text_lines)
-    print(f"   [INFO] Texto total extraído: {total_lines} líneas.")
-    
-    if total_lines == 0:
-        print("   [WARN] El PDF parece estar vacío o es una imagen sin texto OCR.")
-        return full_boq
-
-    # Limpieza básica de líneas vacías extremas para optimizar tokens
-    lines = [line.strip() for line in all_text_lines if line.strip()]
-    total_lines = len(lines)
-    print(f"   [INFO] Líneas útiles tras limpieza: {total_lines}.")
-
     # Estado de contexto continuo
     last_chapter = None
     last_subchapter = None
+    last_table_header = None
     
-    i = 0
-    chunk_idx = 1
-    
-    while i < total_lines:
-        end = min(i + chunk_size, total_lines)
-        chunk_lines = lines[i:end]
-        chunk_text = "\n".join(chunk_lines)
+    for idx, page_content in enumerate(pages):
+        if not page_content.strip():
+            continue
+            
+        # 1. Poda de columnas vacías (Tree-Shaking)
+        page_content = _prune_markdown_empty_columns(page_content)
         
-        print(f"   [INFO] Bloque {chunk_idx}: Líneas {i} a {end} (Enviando al LLM...)")
+        # 2. Inyección de Cabeceras en Tablas Fracturadas
+        lines = page_content.split('\n')
+        
+        is_broken_table = False
+        first_contentful_idx = -1
+        for i, line in enumerate(lines):
+            if line.strip():
+                first_contentful_idx = i
+                break
+                
+        if first_contentful_idx != -1 and lines[first_contentful_idx].strip().startswith('|'):
+            has_separator = False
+            for i in range(first_contentful_idx + 1, min(first_contentful_idx + 3, len(lines))):
+                if '---' in lines[i]:
+                    has_separator = True
+                    break
+            if not has_separator and last_table_header:
+                is_broken_table = True
+                
+        if is_broken_table and last_table_header:
+            print(f"   [INFO] Tabla fracturada detectada al inicio de la pág {idx+1}. Inyectando cabecera previa.")
+            lines = lines[:first_contentful_idx] + last_table_header + lines[first_contentful_idx:]
+            page_content = '\n'.join(lines)
+            
+        # Actualizar la última cabecera detectada en esta página
+        current_page_last_header = None
+        for i in range(len(lines) - 1):
+            if lines[i].strip().startswith('|') and '---' in lines[i+1] and lines[i+1].strip().startswith('|'):
+                current_page_last_header = [lines[i], lines[i+1]]
+                
+        if current_page_last_header:
+            last_table_header = current_page_last_header
+
+        print(f"   [INFO] Procesando Página/Sección {idx+1}/{len(pages)} (Enviando al LLM...)")
         
         partial_boq = extract_partial_boq(
-            chunk_text,
+            page_content,
             previous_chapter=last_chapter,
             previous_subchapter=last_subchapter
         )
@@ -101,18 +161,14 @@ def process_pdf_in_chunks(pdf_path: str, chunk_size: int = 150, overlap: int = 3
         # Actualizar memoria de contexto
         if partial_boq.chapters:
             last_chapter = partial_boq.chapters[-1].description
-            if partial_boq.chapters[-1].subchapters:
-                last_subchapter = partial_boq.chapters[-1].subchapters[-1].description
+            # Buscar último subcapítulo con ítems para mantener el hilo
+            valid_sub = [s for s in partial_boq.chapters[-1].subchapters if s.description]
+            if valid_sub:
+                last_subchapter = valid_sub[-1].description
             else:
                 last_subchapter = None
                 
         full_boq = merge_boq_structures(full_boq, partial_boq)
-        
-        if end >= total_lines:
-            break
-            
-        i += (chunk_size - overlap)
-        chunk_idx += 1
     
     # Guardar el BoQ extraído
     if save_path:
@@ -183,7 +239,7 @@ def align_chapters(boq_v2: BoQ, boq_v3: BoQ):
 def extract_v2_step(v2_path: str, output_dir: str) -> str:
     print(f"\n[1/5] EXTRACCIÓN DE V2 (LEGACY) - {v2_path}")
     v2_json_path = os.path.join(output_dir, "v2_boq.json") if output_dir else None
-    boq_v2 = process_pdf_in_chunks(v2_path, save_path=v2_json_path)
+    boq_v2 = process_pdf_page_by_page(v2_path, save_path=v2_json_path)
     if boq_v2 and v2_json_path:
         return v2_json_path
     return None
@@ -224,7 +280,7 @@ def extract_v3_step(v3_path: str, technology: str, output_dir: str) -> str:
             boq_v3 = None
 
     if not boq_v3:
-        boq_v3 = process_pdf_in_chunks(proc_path, save_path=target_json)
+        boq_v3 = process_pdf_page_by_page(proc_path, save_path=target_json)
         if not boq_v3:
              print("[ERROR] Fallo estrepitoso generando o cargando BoQ V3")
              return None

@@ -71,6 +71,41 @@ JSON SALIDA:
     }
   ]
 }
+
+EJEMPLO 3 (Markdown ruidoso con tablas):
+TEXTO:
+"| Item | Description | Unit | Qty |
+| :--- | :--- | :--- | :--- |
+| 5.1 | Suministro de conductor de cobre unipolar de 1x6 mm2 tipo H1Z2Z2-K, tensión 1,5kV DC, color rojo. | m | 500 |
+| | Nota: El cable debe disponer de certificación CPR. | | |
+| 5.2 | Estructura de aluminio AL6005-T5 para 10 paneles en 2 filas. Tornillería inox A2. | ud | 2 |"
+
+JSON SALIDA:
+{
+  "project_name": "Extracción Parcial",
+  "chapters": [
+    {
+      "description": "CAPÍTULO DETECTADO",
+      "items": [
+        {
+          "id": "5.1",
+          "description": "Suministro de conductor de cobre unipolar de 1x6 mm2 tipo H1Z2Z2-K, tensión 1,5kV DC, color rojo.",
+          "unit": "m",
+          "quantity": 500.0,
+          "notes": "El cable debe disponer de certificación CPR.",
+          "characteristics": ["1x6 mm2", "H1Z2Z2-K", "1,5kV DC", "color rojo", "certificación CPR"]
+        },
+        {
+          "id": "5.2",
+          "description": "Estructura de aluminio AL6005-T5 para 10 paneles en 2 filas. Tornillería inox A2.",
+          "unit": "Each",
+          "quantity": 2.0,
+          "characteristics": ["aluminio AL6005-T5", "2 filas", "Tornillería inox A2"]
+        }
+      ]
+    }
+  ]
+}
 """
 
 MAPPING_FEW_SHOT_EXAMPLES = """

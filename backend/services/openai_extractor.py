@@ -50,17 +50,28 @@ REGLAS IMPORTANTES (ALINEACIÓN V2 -> V3):
   * "ml", "metro lineal", "m." -> Convertir a "m"
   * "pa" -> Convertir a "Sum"
   * Dimensiones puras: "m2", "m3", "kg", "t", "h" (Mantener idénticas)
-- **Fusión Bidimensional**: Si el ítem V2 tiene una dimensión crítica (ej. 15mm, 1x4mm, 3/4"), DEBES INCLUIRLA EN LA `description`. No la aisles solo en `characteristics`.
-- NO inventes datos que no estén en el texto original.
-- Extrae todas las Características adicionales (Tensiones, Materiales, Certificaciones) en la lista `characteristics`.
-
 ESQUEMA JSON ESPERADO:
+{
+  "extraction_logic": "Breve explicación de qué sección del BoQ estás procesando y qué criterios usas para separar características.",
+  ... (resto del esquema BoQ)
+}
+
+REGLA DE CARACTERÍSTICAS (EXTRICTA):
+Separa la descripción principal del ítem de sus especificaciones técnicas detalladas. 
+Extrae a la lista 'characteristics' elementos como: 
+- Dimensiones (ej: 40x40cm, 1x6mm2)
+- Datos Eléctricos (Tensiones: 230V, Medida: 1.5kV, Potencia: 550Wp)
+- Materiales (ej: PVC, Acero Inox, Aluminio AL6005-T5, Cobre)
+- Certificaciones/Normas (ej: IP65, CPR, Tier 1)
+- Colores o Marcas específicas.
+NO dejes estos datos técnicos enterrados en la 'description' si puedes separarlos. La 'description' debe quedar como la acción o el objeto base, y 'characteristics' como sus adjetivos técnicos.
+
 {json.dumps(BoQ.model_json_schema(), indent=2)}
 
-TEXTO A PROCESAR:
+TEXTO A PROCESAR (Formato Markdown):
 {text_chunk}
 
-Devuelve ÚNICAMENTE el JSON estructurado, sin explicaciones adicionales.
+Devuelve ÚNICAMENTE el JSON estructurado, empezando por el campo 'extraction_logic'.
 """
     
     try:
